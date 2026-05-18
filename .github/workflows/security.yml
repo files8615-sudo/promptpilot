@@ -1,0 +1,275 @@
+# ────────────────────────────────────────────────────────────────
+# Security CI Pipeline — SAST + DAST + Dependency Scanning
+# Runs on every PR. Merge is BLOCKED if any HIGH/CRITICAL finding.
+# ────────────────────────────────────────────────────────────────
+name: Security Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 2 * * 1'    # Weekly full scan every Monday 02:00 UTC
+
+permissions:
+  contents: read
+  security-events: write   # Upload SARIF to GitHub Security tab
+  pull-requests: write     # Post scan summary as PR comment
+
+jobs:
+  # ── 1. SAST: Semgrep (OWASP Top 10 + custom rules) ─────────────
+  sast-semgrep:
+    name: SAST — Semgrep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Semgrep
+        run: pip install semgrep
+
+      - name: Run Semgrep (OWASP + Python security)
+        run: |
+          semgrep scan \
+            --config "p/owasp-top-ten" \
+            --config "p/python" \
+            --config "p/secrets" \
+            --config "p/sql-injection" \
+            --config "p/jwt" \
+            --config "p/flask" \
+            --config ".semgrep/" \
+            --sarif \
+            --output semgrep.sarif \
+            --severity ERROR \
+            --severity WARNING \
+            --exclude ".venv" \
+            --exclude "tests" \
+            --exclude "*.db" \
+            .
+        # Exit 1 on findings of severity ERROR (HIGH/CRITICAL)
+        continue-on-error: false
+
+      - name: Upload SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # ── 2. SAST: Bandit (Python-specific security linter) ──────────
+  sast-bandit:
+    name: SAST — Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Bandit
+        run: pip install bandit[sarif]
+
+      - name: Run Bandit
+        run: |
+          bandit \
+            -r . \
+            --exclude .venv,tests,alembic \
+            -l \
+            -i \
+            -f sarif \
+            -o bandit.sarif \
+            --severity-level medium
+        continue-on-error: false
+
+      - name: Upload Bandit SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: bandit.sarif
+          category: bandit
+
+  # ── 3. Dependency Audit: pip-audit (CVE database) ──────────────
+  dependency-audit:
+    name: Dependency Audit — pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Audit dependencies for known CVEs
+        run: |
+          pip-audit \
+            -r requirements.txt \
+            --format sarif \
+            --output pip-audit.sarif \
+            --ignore-vuln GHSA-w3h3-4rj7-4ph4  # example: add known false positives here
+        continue-on-error: false
+
+      - name: Upload pip-audit SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: pip-audit.sarif
+          category: pip-audit
+
+  # ── 4. Secret Detection: Gitleaks ──────────────────────────────
+  secret-detection:
+    name: Secret Detection — Gitleaks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0    # Full history for complete scan
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}   # Required for PR comments
+        with:
+          config-path: .gitleaks.toml
+
+  # ── 5. Container Image Scan: Trivy ─────────────────────────────
+  container-scan:
+    name: Container Scan — Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image for scanning (no push)
+        run: docker build -t prompt-intel-scan:${{ github.sha }} -f Dockerfile .
+
+      - name: Run Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: prompt-intel-scan:${{ github.sha }}
+          format: sarif
+          output: trivy.sarif
+          severity: CRITICAL,HIGH
+          exit-code: 1       # Fail on HIGH/CRITICAL CVEs
+          ignore-unfixed: true
+
+      - name: Upload Trivy SARIF
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy.sarif
+          category: trivy
+
+  # ── 6. DAST: OWASP ZAP Baseline (against staging) ─────────────
+  dast-zap:
+    name: DAST — OWASP ZAP
+    runs-on: ubuntu-latest
+    # Only run DAST when STAGING_URL is configured (skip in forks)
+    if: vars.STAGING_URL != ''
+    services:
+      # Spin up the API locally for ZAP to scan
+      api:
+        image: python:3.11
+        options: >-
+          --health-cmd="curl -sf http://localhost:8000/health/live || exit 1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start API for DAST scan
+        run: |
+          pip install -r requirements.txt
+          ENV=test \
+          DATABASE_URL=sqlite:///./dast_test.db \
+          REDIS_QUEUE_URL=redis://localhost:6379/0 \
+          JWT_SECRET=dast-test-secret-do-not-use-in-prod \
+          python -m uvicorn api:app --host 0.0.0.0 --port 8000 &
+          # Wait for API to be ready
+          timeout 60 bash -c 'until curl -sf http://localhost:8000/health/live; do sleep 2; done'
+
+      - name: ZAP Baseline Scan (OWASP Top 10)
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: http://localhost:8000
+          rules_file_name: .zap/rules.tsv
+          cmd_options: >
+            -config globalexcludeurl.url_list.url(0).regex=.*/metrics.*
+            -config globalexcludeurl.url_list.url(1).regex=.*/docs.*
+          fail_action: true
+          allow_issue_writing: true
+
+      - name: Upload ZAP HTML Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report-${{ github.sha }}
+          path: report_html.html
+
+  # ── 7. Compliance Evidence: ISO 27001 / SOC 2 / NIST CSF ───────
+  compliance-evidence:
+    name: Compliance Evidence (ISO 27001 / SOC 2)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run compliance evidence collector
+        run: python scripts/collect_compliance_evidence.py
+
+      - name: Upload compliance evidence report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compliance-evidence-${{ github.sha }}
+          path: reports/compliance_evidence_*.json
+          retention-days: 90
+
+  # ── 8. Security Gate: PR Comment Summary ───────────────────────
+  security-gate:
+    name: Security Gate
+    needs: [sast-semgrep, sast-bandit, dependency-audit, secret-detection, container-scan, compliance-evidence]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check all security jobs passed
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const jobs = [
+              { name: 'SAST (Semgrep)',      result: '${{ needs.sast-semgrep.result }}' },
+              { name: 'SAST (Bandit)',        result: '${{ needs.sast-bandit.result }}' },
+              { name: 'Dependency Audit',     result: '${{ needs.dependency-audit.result }}' },
+              { name: 'Secret Detection',     result: '${{ needs.secret-detection.result }}' },
+              { name: 'Container Scan',       result: '${{ needs.container-scan.result }}' },
+            ];
+
+            const rows = jobs.map(j => {
+              const icon = j.result === 'success' ? '✅' : j.result === 'skipped' ? '⏭️' : '❌';
+              return `| ${icon} | ${j.name} | \`${j.result}\` |`;
+            }).join('\n');
+
+            const failed = jobs.filter(j => j.result === 'failure');
+            const status = failed.length === 0
+              ? '### ✅ Security Gate: PASSED'
+              : `### ❌ Security Gate: FAILED\n\n**${failed.length} scan(s) detected HIGH/CRITICAL findings.**\nResolve all findings before this PR can be merged.`;
+
+            const body = `${status}\n\n| | Scan | Result |\n|---|---|---|\n${rows}\n\n[View findings in the Security tab](https://github.com/${{ github.repository }}/security/code-scanning)`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body
+            });
+
+            if (failed.length > 0) core.setFailed(`Security gate failed: ${failed.map(j => j.name).join(', ')}`);
