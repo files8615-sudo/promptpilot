@@ -1,0 +1,39 @@
+{
+  "title": "Platform Core Observability",
+  "uid": "platform-core-observability",
+  "tags": ["production", "api", "security", "queue"],
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1, "type": "timeseries", "title": "API Latency (P95 & P99)",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {"expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "P99 Latency"},
+        {"expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "P95 Latency"}
+      ]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Error Spikes (HTTP 5xx)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "targets": [
+        {"expr": "sum(rate(http_request_errors_total{status_code=~\"5..\"}[1m])) by (endpoint)", "legendFormat": "{{endpoint}}"}
+      ]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Queue Depth & Wait Latency",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {"expr": "queue_depth", "legendFormat": "Depth - {{queue_name}}"},
+        {"expr": "histogram_quantile(0.95, sum(rate(queue_wait_seconds_bucket[5m])) by (le, queue_name))", "legendFormat": "Wait P95 - {{queue_name}}"}
+      ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Security Events & Auth Failures",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [
+        {"expr": "sum(rate(security_events_total[1m])) by (event_type, severity)", "legendFormat": "{{severity}} - {{event_type}}"},
+        {"expr": "sum(rate(http_request_errors_total{status_code=\"401\"}[1m])) by (endpoint)", "legendFormat": "Auth Failures"}
+      ]
+    }
+  ]
+}
