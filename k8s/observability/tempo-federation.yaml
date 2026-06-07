@@ -1,0 +1,232 @@
+# Grafana Tempo — Multi-Instance Federation with S3 Long-Term Retention
+# Deployment: One Tempo instance per region, S3 bucket as shared backend.
+# Retention lifecycle: hot (7d local), warm (30d S3), cold (90d S3-IA)
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo-config
+  namespace: monitoring
+data:
+  tempo.yaml: |
+    server:
+      http_listen_port: 3200
+      grpc_listen_port: 9095
+
+    distributor:
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:4317
+            http:
+              endpoint: 0.0.0.0:4318
+
+    ingester:
+      max_block_duration: 5m
+      max_block_bytes: 100_000_000   # 100 MB per block before flush
+
+    compactor:
+      compaction:
+        block_retention: 168h        # 7 days hot retention
+        compacted_block_retention: 1h
+      ring:
+        kvstore:
+          store: redis
+          prefix: tempo-compactor/
+
+    storage:
+      trace:
+        backend: s3
+        s3:
+          bucket: ${TEMPO_S3_BUCKET}
+          endpoint: ${AWS_S3_ENDPOINT:-s3.amazonaws.com}
+          region: ${AWS_REGION:-us-east-1}
+          access_key: ${AWS_ACCESS_KEY_ID}
+          secret_key: ${AWS_SECRET_ACCESS_KEY}
+          insecure: false
+        wal:
+          path: /var/tempo/wal
+          encoding: snappy
+        cache:
+          background:
+            writeback_goroutines: 10
+          caches:
+            - roles: [bloom, chunk, footer]
+              redis:
+                endpoint: ${REDIS_ADDR:-redis:6379}
+                db: 2
+                expiration: 1h
+
+    querier:
+      frontend_worker:
+        frontend_address: tempo-query-frontend:9095
+
+    query_frontend:
+      max_retries: 5
+      search:
+        max_duration: 0
+
+    # Federation: pull traces from peer regions via remote_read
+    # Enables global trace search across all regions
+    federation:
+      enabled: true
+      endpoints:
+        - url: ${TEMPO_PEER_US_WEST:-}
+        - url: ${TEMPO_PEER_EU_WEST:-}
+        - url: ${TEMPO_PEER_AP_EAST:-}
+
+    # Adaptive retention by trace priority
+    # High-priority tenants: 30d | standard: 7d | batch: 3d
+    overrides:
+      defaults:
+        ingestion_rate_limit_bytes: 15_000_000
+        max_bytes_per_trace: 50_000
+        max_search_bytes_per_trace: 100_000
+        block_retention: 168h
+      per_tenant_override_config: /etc/tempo/per-tenant.yaml
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tempo
+  namespace: monitoring
+  labels:
+    app: tempo
+    component: distributed-tracing
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: tempo
+  serviceName: tempo-headless
+  template:
+    metadata:
+      labels:
+        app: tempo
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3200"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        fsGroup: 10001
+        runAsUser: 10001
+        runAsNonRoot: true
+      containers:
+        - name: tempo
+          image: grafana/tempo:2.4.0
+          args: ["-config.file=/etc/tempo/tempo.yaml", "-config.expand-env=true"]
+          ports:
+            - name: http
+              containerPort: 3200
+            - name: grpc
+              containerPort: 9095
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          env:
+            - name: TEMPO_S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: tempo-s3-credentials
+                  key: bucket
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: tempo-s3-credentials
+                  key: access_key_id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tempo-s3-credentials
+                  key: secret_access_key
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: cluster-config
+                  key: aws_region
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tempo
+            - name: tempo-wal
+              mountPath: /var/tempo/wal
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3200
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: 3200
+            initialDelaySeconds: 30
+            periodSeconds: 20
+      volumes:
+        - name: config
+          configMap:
+            name: tempo-config
+  volumeClaimTemplates:
+    - metadata:
+        name: tempo-wal
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: fast-ssd
+        resources:
+          requests:
+            storage: 50Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tempo
+  namespace: monitoring
+spec:
+  selector:
+    app: tempo
+  ports:
+    - name: http
+      port: 3200
+      targetPort: 3200
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
+---
+# S3 lifecycle policy (applied via AWS CLI or Terraform)
+# hot: 0-7d (S3 Standard)
+# warm: 7-30d (S3-IA)
+# cold: 30-90d (S3 Glacier IR)
+# delete: 90d+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tempo-s3-lifecycle
+  namespace: monitoring
+data:
+  lifecycle.json: |
+    {
+      "Rules": [
+        {
+          "ID": "tempo-warm-tier",
+          "Status": "Enabled",
+          "Filter": {"Prefix": "traces/"},
+          "Transitions": [
+            {"Days": 7,  "StorageClass": "STANDARD_IA"},
+            {"Days": 30, "StorageClass": "GLACIER_IR"}
+          ],
+          "Expiration": {"Days": 90}
+        }
+      ]
+    }

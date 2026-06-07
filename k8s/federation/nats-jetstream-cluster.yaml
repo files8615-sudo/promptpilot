@@ -1,0 +1,316 @@
+# NATS JetStream — Geo-Replicated Cluster
+# 3-node cluster per region. Cross-region gateway routes for federation.
+# Streams are configured for R=3 replication within each region cluster.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nats-config
+  namespace: nats
+data:
+  nats.conf: |
+    # NATS server configuration
+    server_name: $POD_NAME
+    max_payload: 8MB
+    max_connections: 100000
+    ping_interval: 30s
+    max_pings_outstanding: 5
+
+    # Listen addresses
+    port: 4222
+    monitor_port: 8222
+    http_port: 8222
+
+    # mTLS for inter-node and client connections
+    tls {
+      cert_file: /etc/nats/tls/tls.crt
+      key_file:  /etc/nats/tls/tls.key
+      ca_file:   /etc/nats/tls/ca.crt
+      verify:    true
+    }
+
+    # Leaf node gateway — connects regional clusters together
+    gateway {
+      name: $REGION_NAME
+      port: 7222
+      tls {
+        cert_file: /etc/nats/tls/tls.crt
+        key_file:  /etc/nats/tls/tls.key
+        ca_file:   /etc/nats/tls/ca.crt
+      }
+      gateways [
+        { name: "us-east-1", urls: ["nats://nats-gateway.us-east-1.svc.cluster.local:7222"] },
+        { name: "eu-west-1", urls: ["nats://nats-gateway.eu-west-1.svc.cluster.local:7222"] },
+        { name: "ap-east-1", urls: ["nats://nats-gateway.ap-east-1.svc.cluster.local:7222"] }
+      ]
+    }
+
+    # JetStream — persistent stream storage
+    jetstream {
+      store_dir: /data/jetstream
+      max_memory_store: 4GB
+      max_file_store: 100GB
+      domain: $REGION_NAME   # Domain isolation per region
+    }
+
+    # Cluster formation within region
+    cluster {
+      name: nats-cluster-$REGION_NAME
+      port: 6222
+      routes: [
+        "nats://nats-0.nats-headless.nats.svc.cluster.local:6222",
+        "nats://nats-1.nats-headless.nats.svc.cluster.local:6222",
+        "nats://nats-2.nats-headless.nats.svc.cluster.local:6222"
+      ]
+      tls {
+        cert_file: /etc/nats/tls/tls.crt
+        key_file:  /etc/nats/tls/tls.key
+        ca_file:   /etc/nats/tls/ca.crt
+      }
+    }
+
+    # Accounts (multi-tenancy)
+    accounts {
+      $SYS { users: [{ user: "$SYS_USER", password: "$SYS_PASSWORD" }] }
+      ai_runtime {
+        users: [{ user: "$NATS_USER", password: "$NATS_PASSWORD" }]
+        jetstream: enabled
+        limits {
+          max_connections: 10000
+          max_subscriptions: 100000
+          max_payload: 8MB
+        }
+      }
+    }
+
+    system_account: "$SYS"
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: nats
+  namespace: nats
+  labels:
+    app: nats
+    component: message-broker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: nats
+  serviceName: nats-headless
+  podManagementPolicy: Parallel
+  template:
+    metadata:
+      labels:
+        app: nats
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "7777"
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values: [nats]
+              topologyKey: kubernetes.io/hostname
+      terminationGracePeriodSeconds: 60
+      shareProcessNamespace: true
+      containers:
+        - name: nats
+          image: nats:2.10-alpine
+          ports:
+            - containerPort: 4222   # Client
+              name: client
+            - containerPort: 6222   # Cluster
+              name: cluster
+            - containerPort: 7222   # Gateway
+              name: gateway
+            - containerPort: 8222   # Monitor/HTTP
+              name: monitor
+          command:
+            - nats-server
+            - --config=/etc/nats/nats.conf
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: REGION_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: cluster-config
+                  key: region
+            - name: NATS_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nats-credentials
+                  key: username
+            - name: NATS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nats-credentials
+                  key: password
+            - name: SYS_USER
+              valueFrom:
+                secretKeyRef:
+                  name: nats-credentials
+                  key: sys_username
+            - name: SYS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nats-credentials
+                  key: sys_password
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 8Gi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/nats
+            - name: tls
+              mountPath: /etc/nats/tls
+            - name: jetstream-data
+              mountPath: /data/jetstream
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8222
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz?js-enabled-only=true
+              port: 8222
+            initialDelaySeconds: 5
+            periodSeconds: 5
+
+        # NATS Prometheus exporter sidecar
+        - name: nats-exporter
+          image: natsio/prometheus-nats-exporter:0.14.0
+          args:
+            - -varz
+            - -jsz=all
+            - -connz
+            - -subz
+            - http://localhost:8222
+          ports:
+            - containerPort: 7777
+              name: metrics
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+
+      volumes:
+        - name: config
+          configMap:
+            name: nats-config
+        - name: tls
+          secret:
+            secretName: nats-tls
+
+  volumeClaimTemplates:
+    - metadata:
+        name: jetstream-data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: fast-ssd
+        resources:
+          requests:
+            storage: 100Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats
+  namespace: nats
+  labels:
+    app: nats
+spec:
+  selector:
+    app: nats
+  ports:
+    - name: client
+      port: 4222
+    - name: monitor
+      port: 8222
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nats-headless
+  namespace: nats
+spec:
+  clusterIP: None
+  selector:
+    app: nats
+  ports:
+    - name: client
+      port: 4222
+    - name: cluster
+      port: 6222
+    - name: gateway
+      port: 7222
+---
+# JetStream Stream definitions (applied via NATS CLI post-deploy)
+# nats stream add --config /etc/nats/streams/*.json
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nats-stream-definitions
+  namespace: nats
+data:
+  wal-events.json: |
+    {
+      "name": "WAL_EVENTS",
+      "subjects": ["wal.>"],
+      "retention": "limits",
+      "max_consumers": -1,
+      "max_msgs_per_subject": -1,
+      "max_msgs": 100000000,
+      "max_bytes": 107374182400,
+      "max_age": 604800000000000,
+      "storage": "file",
+      "num_replicas": 3,
+      "discard": "old",
+      "duplicate_window": 60000000000,
+      "compression": "s2"
+    }
+  telemetry-events.json: |
+    {
+      "name": "TELEMETRY",
+      "subjects": ["telemetry.>"],
+      "retention": "workqueue",
+      "max_consumers": -1,
+      "max_msgs": 50000000,
+      "max_bytes": 53687091200,
+      "max_age": 86400000000000,
+      "storage": "file",
+      "num_replicas": 3,
+      "discard": "old",
+      "compression": "s2"
+    }
+  scheduler-events.json: |
+    {
+      "name": "SCHEDULER",
+      "subjects": ["scheduler.>"],
+      "retention": "workqueue",
+      "max_msgs": 10000000,
+      "max_bytes": 10737418240,
+      "max_age": 3600000000000,
+      "storage": "file",
+      "num_replicas": 3,
+      "discard": "old",
+      "compression": "s2"
+    }

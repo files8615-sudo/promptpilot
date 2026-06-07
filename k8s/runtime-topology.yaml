@@ -1,0 +1,295 @@
+# Runtime topology manifests for the decomposed platform.
+# These are the target deployment units used during service extraction.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: prompt-intel
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-auth
+  namespace: universal-ai
+  labels:
+    app: prompt-auth
+    app.kubernetes.io/component: auth
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: prompt-auth
+  template:
+    metadata:
+      labels:
+        app: prompt-auth
+        app.kubernetes.io/component: auth
+    spec:
+      containers:
+        - name: auth
+          image: gcr.io/prompt-intel/auth:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: auth
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8000
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8000
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-auth
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-auth
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-governance
+  namespace: universal-ai
+  labels:
+    app: prompt-governance
+    app.kubernetes.io/component: governance
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prompt-governance
+  template:
+    metadata:
+      labels:
+        app: prompt-governance
+        app.kubernetes.io/component: governance
+    spec:
+      containers:
+        - name: governance
+          image: gcr.io/prompt-intel/governance:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: governance
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-governance
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-governance
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-billing
+  namespace: universal-ai
+  labels:
+    app: prompt-billing
+    app.kubernetes.io/component: billing
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: prompt-billing
+  template:
+    metadata:
+      labels:
+        app: prompt-billing
+        app.kubernetes.io/component: billing
+    spec:
+      containers:
+        - name: billing
+          image: gcr.io/prompt-intel/billing:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: billing
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-billing
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-billing
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-analytics
+  namespace: universal-ai
+  labels:
+    app: prompt-analytics
+    app.kubernetes.io/component: analytics
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prompt-analytics
+  template:
+    metadata:
+      labels:
+        app: prompt-analytics
+        app.kubernetes.io/component: analytics
+    spec:
+      containers:
+        - name: analytics
+          image: gcr.io/prompt-intel/analytics:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: analytics
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-analytics
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-analytics
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-inference-router
+  namespace: universal-ai
+  labels:
+    app: prompt-inference-router
+    app.kubernetes.io/component: inference-router
+spec:
+  replicas: 4
+  selector:
+    matchLabels:
+      app: prompt-inference-router
+  template:
+    metadata:
+      labels:
+        app: prompt-inference-router
+        app.kubernetes.io/component: inference-router
+    spec:
+      containers:
+        - name: inference-router
+          image: gcr.io/prompt-intel/inference-router:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: inference-router
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-inference-router
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-inference-router
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-websocket-gateway
+  namespace: universal-ai
+  labels:
+    app: prompt-websocket-gateway
+    app.kubernetes.io/component: websocket-gateway
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: prompt-websocket-gateway
+  template:
+    metadata:
+      labels:
+        app: prompt-websocket-gateway
+        app.kubernetes.io/component: websocket-gateway
+    spec:
+      containers:
+        - name: websocket-gateway
+          image: gcr.io/prompt-intel/websocket-gateway:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVICE_ROLE
+              value: websocket-gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-websocket-gateway
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-websocket-gateway
+  ports:
+    - port: 8000
+      targetPort: 8000
+      name: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: prompt-inference-router-hpa
+  namespace: universal-ai
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: prompt-inference-router
+  minReplicas: 4
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    - type: Pods
+      pods:
+        metric:
+          name: queue_depth
+        target:
+          type: AverageValue
+          averageValue: "50"

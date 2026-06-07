@@ -1,0 +1,265 @@
+---
+# Prometheus Alerting Rules — Security & Zero-Trust Monitoring
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: zero-trust-security-alerts
+  namespace: monitoring
+  labels:
+    release: prometheus
+spec:
+  groups:
+    # ── Falco Runtime Security ─────────────────────────────────────────────
+    - name: falco.runtime
+      interval: 30s
+      rules:
+        - alert: FalcoCriticalEvent
+          expr: |
+            rate(security_events_total{severity="CRITICAL"}[5m]) > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: security
+            soc2: "true"
+          annotations:
+            summary: "Critical Falco security event"
+            description: "Rule={{ $labels.rule }} container={{ $labels.container }}"
+            runbook: "https://runbooks.internal/falco-critical"
+
+        - alert: CryptoMiningDetected
+          expr: |
+            security_events_total{rule=~".*[Cc]rypto.*"} > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: security
+          annotations:
+            summary: "Crypto mining in container {{ $labels.container }}"
+
+        - alert: ShellSpawnedInContainer
+          expr: |
+            security_events_total{rule=~".*[Ss]hell.*"} > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: security
+          annotations:
+            summary: "Shell spawned in production container {{ $labels.container }}"
+
+        - alert: FalcoAgentDown
+          expr: |
+            absent(up{job="falco"}) == 1
+          for: 5m
+          labels:
+            severity: critical
+            team: security
+          annotations:
+            summary: "Falco agent DOWN — runtime security monitoring gap"
+
+    # ── mTLS / Zero-Trust Auth ────────────────────────────────────────────
+    - name: zerotrust.auth
+      interval: 30s
+      rules:
+        - alert: AuthDenyRateHigh
+          expr: |
+            rate(http_requests_total{status="401"}[5m]) > 0.5
+          for: 2m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "High authentication failure rate on {{ $labels.job }}"
+
+        - alert: JWTReplayAttempt
+          expr: |
+            rate(auth_jti_replay_total[5m]) > 0
+          for: 0m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "JWT replay attack detected"
+
+        - alert: SPIFFECertExpiringSoon
+          expr: |
+            (spiffe_svid_expiry_seconds - time()) < 300
+          for: 0m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "SPIFFE SVID expiring in < 5 minutes for {{ $labels.workload }}"
+
+        - alert: MTLSCertificateError
+          expr: |
+            rate(istio_requests_total{response_code="503",connection_security_policy="mutual_tls"}[5m]) > 0.1
+          for: 5m
+          labels:
+            severity: high
+            team: platform
+          annotations:
+            summary: "mTLS certificate errors on {{ $labels.destination_service_name }}"
+
+    # ── OPA Policy Violations ─────────────────────────────────────────────
+    - name: opa.violations
+      interval: 60s
+      rules:
+        - alert: OPAHighViolationRate
+          expr: |
+            rate(gatekeeper_violations_total[10m]) > 0.5
+          for: 5m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "High OPA Gatekeeper violation rate"
+
+        - alert: OPARequestDenied
+          expr: |
+            rate(gatekeeper_request_denied_total[5m]) > 0
+          for: 1m
+          labels:
+            severity: medium
+            team: platform
+          annotations:
+            summary: "OPA Gatekeeper denied admission request"
+
+    # ── Supply Chain ──────────────────────────────────────────────────────
+    - name: supply.chain
+      interval: 60s
+      rules:
+        - alert: UnsignedImageDeployed
+          expr: |
+            kyverno_policy_rule_results_total{rule="verify-org-images",result="fail"} > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: security
+          annotations:
+            summary: "Unsigned container image admission blocked"
+
+        - alert: CriticalCVEInDeployedImage
+          expr: |
+            trivy_image_vulnerabilities{severity="CRITICAL"} > 0
+          for: 0m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "Critical CVE in deployed image {{ $labels.image }}"
+
+    # ── Wallet / Financial Security ───────────────────────────────────────
+    - name: financial.security
+      interval: 30s
+      rules:
+        - alert: WalletDoubleDebitAttempt
+          expr: |
+            rate(wallet_debit_occ_retry_total[5m]) > 0.1
+          for: 1m
+          labels:
+            severity: critical
+            team: billing
+            soc2: "true"
+          annotations:
+            summary: "Wallet double-debit OCC retry storm — possible concurrency attack"
+
+        - alert: LedgerIntegrityMismatch
+          expr: |
+            reconciliation_mismatches_total > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: billing
+            soc2: "true"
+          annotations:
+            summary: "Ledger reconciliation mismatch — financial integrity alert"
+
+    # ── RBAC / Secrets ────────────────────────────────────────────────────
+    - name: rbac.secrets
+      interval: 60s
+      rules:
+        - alert: SecretAccessByUnknownAccount
+          expr: |
+            rate(security_events_total{rule="Unexpected Secret Access"}[5m]) > 0
+          for: 0m
+          labels:
+            severity: high
+            team: security
+          annotations:
+            summary: "K8s Secret accessed by unknown service account"
+
+        - alert: ClusterAdminBindingCreated
+          expr: |
+            rate(security_events_total{rule="Cluster Admin Binding Created"}[5m]) > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: security
+          annotations:
+            summary: "cluster-admin ClusterRoleBinding created — IMMEDIATE REVIEW"
+---
+# Falco Helm values for production deployment
+# helm install falco falcosecurity/falco \
+#   --namespace falco --create-namespace \
+#   -f k8s/security/falco-values.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-helm-values-reference
+  namespace: monitoring
+  annotations:
+    note: "Reference only — apply via helm, not kubectl"
+data:
+  values.yaml: |
+    # Falco production values
+    falco:
+      grpc:
+        enabled: true
+        bind_address: "0.0.0.0:5060"
+      grpc_output:
+        enabled: true
+      http_output:
+        enabled: true
+        url: "http://falcosidekick.falco.svc.cluster.local:2801"
+      json_output: true
+      log_level: info
+      priority: debug
+      rules_file:
+        - /etc/falco/falco_rules.yaml
+        - /etc/falco/falco_rules.local.yaml
+        - /etc/falco/rules.d
+
+    driver:
+      kind: ebpf    # use eBPF driver (no kernel module needed)
+
+    falcosidekick:
+      enabled: true
+      config:
+        prometheus:
+          enabled: true
+        webhook:
+          address: "http://api-service.ai-saas.svc.cluster.local:8000/security/falco/webhook"
+          minimumpriority: "warning"
+        pagerduty:
+          routingKey: "${PAGERDUTY_ROUTING_KEY}"
+          minimumpriority: "critical"
+        elasticsearch:
+          hostport: "${SIEM_ELASTICSEARCH_URL}"
+          index: "falco-events"
+          minimumpriority: "warning"
+
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: 1000m
+        memory: 1024Mi
+
+    tolerations:
+      - effect: NoSchedule
+        key: node-role.kubernetes.io/control-plane
+
+    customRules:
+      ai-saas-rules.yaml: |
+        # Rules loaded from k8s/security/19-falco-rules.yaml

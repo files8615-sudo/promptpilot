@@ -1,0 +1,8 @@
+{
+  "raw_prompt": "Improve this product launch prompt to increase clarity, decision quality, and measurable actionability.",
+  "audience": "product managers",
+  "output_format": "execution plan",
+  "tone": "professional",
+  "target_mode": "pro",
+  "enable_optimization": true
+}

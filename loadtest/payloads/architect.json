@@ -1,0 +1,8 @@
+{
+  "raw_prompt": "Design a high-traffic architecture for prompt optimization with resilience, observability, and strict quality controls.",
+  "audience": "platform architects",
+  "output_format": "architecture blueprint",
+  "tone": "technical",
+  "target_mode": "architect",
+  "enable_optimization": true
+}

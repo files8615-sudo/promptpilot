@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-intelligence-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: prompt-intelligence-worker
+  template:
+    metadata:
+      labels:
+        app: prompt-intelligence-worker
+    spec:
+      containers:
+        - name: worker
+          image: prompt-intelligence-engine:latest
+          imagePullPolicy: IfNotPresent
+          command: ["python"]
+          args: ["-m", "prompt_intelligence_engine.worker"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: redis-url
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: openai-api-key
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: anthropic-api-key
+                  optional: true

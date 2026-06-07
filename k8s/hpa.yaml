@@ -1,0 +1,118 @@
+# ────────────────────────────────────────────────────────────────
+# HPA — API Autoscaler (CPU + Memory + Custom RPS)
+# ────────────────────────────────────────────────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: prompt-api-hpa
+  namespace: universal-ai
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: prompt-api
+  minReplicas: 4
+  maxReplicas: 30
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Pods
+          value: 4
+          periodSeconds: 15
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Pods
+      pods:
+        metric:
+          name: http_requests_per_second
+        target:
+          type: AverageValue
+          averageValue: "250"
+---
+# ────────────────────────────────────────────────────────────────
+# KEDA ScaledObject — Worker: Fast Queue
+# ────────────────────────────────────────────────────────────────
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-fast-scaler
+  namespace: universal-ai
+spec:
+  scaleTargetRef:
+    name: prompt-worker-fast
+  minReplicaCount: 2
+  maxReplicaCount: 15
+  pollingInterval: 10
+  cooldownPeriod: 120
+  triggers:
+    - type: redis
+      metadata:
+        address: QUEUE_HOST:6379
+        listName: q_fast_stream
+        listLength: "5"        # Scale up when > 5 queued jobs
+        activationListLength: "1"
+---
+# ────────────────────────────────────────────────────────────────
+# KEDA ScaledObject — Worker: Heavy Queue
+# ────────────────────────────────────────────────────────────────
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-heavy-scaler
+  namespace: universal-ai
+spec:
+  scaleTargetRef:
+    name: prompt-worker-heavy
+  minReplicaCount: 1
+  maxReplicaCount: 10
+  pollingInterval: 15
+  cooldownPeriod: 180
+  triggers:
+    - type: redis
+      metadata:
+        address: QUEUE_HOST:6379
+        listName: q_heavy_analyze
+        listLength: "3"
+        activationListLength: "1"
+---
+# ────────────────────────────────────────────────────────────────
+# KEDA ScaledObject — Worker: Optimization Queue
+# ────────────────────────────────────────────────────────────────
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-optimization-scaler
+  namespace: universal-ai
+spec:
+  scaleTargetRef:
+    name: prompt-worker-optimization
+  minReplicaCount: 1
+  maxReplicaCount: 8
+  pollingInterval: 30
+  cooldownPeriod: 300
+  triggers:
+    - type: redis
+      metadata:
+        address: QUEUE_HOST:6379
+        listName: q_optimization
+        listLength: "5"
+        activationListLength: "1"

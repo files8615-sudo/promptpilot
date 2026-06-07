@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: prompt_intelligence
+      POSTGRES_USER: prompt_intelligence
+      POSTGRES_PASSWORD: prompt_intelligence
+    ports:
+      - "5432:5432"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  api:
+    build:
+      context: ..
+      dockerfile: prompt_intelligence_engine/deploy/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://prompt_intelligence:prompt_intelligence@postgres:5432/prompt_intelligence
+      REDIS_URL: redis://redis:6379/0
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      - postgres
+      - redis
+    ports:
+      - "8000:8000"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: prompt_intelligence_engine/deploy/Dockerfile
+    command: ["python", "-m", "prompt_intelligence_engine.worker"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://prompt_intelligence:prompt_intelligence@postgres:5432/prompt_intelligence
+      REDIS_URL: redis://redis:6379/0
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      - postgres
+      - redis

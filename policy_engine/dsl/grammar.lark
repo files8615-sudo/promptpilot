@@ -1,0 +1,34 @@
+// Formal Governance Policy DSL Grammar
+// This is a Rego-inspired DSL designed for deterministic evaluation of runtime constraints.
+
+start: rule+
+
+rule: "policy" CNAME "{" condition+ "}" -> policy_def
+
+condition: "allow" "if" expression -> allow_cond
+         | "deny" "if" expression -> deny_cond
+         | "require" "if" expression -> require_cond
+
+?expression: logic_or
+
+?logic_or: logic_and ("or" logic_and)*
+?logic_and: comparison ("and" comparison)*
+
+CMP_OP: "==" | "!=" | ">" | ">=" | "<" | "<="
+?comparison: value CMP_OP value -> cmp
+           | value "in" value -> in_array
+           | "(" expression ")" -> group
+
+?value: CNAME ("." CNAME)* -> variable
+      | ESCAPED_STRING -> string
+      | SIGNED_NUMBER -> number
+      | "true" -> true_val
+      | "false" -> false_val
+      | "[" [value ("," value)*] "]" -> array
+
+%import common.CNAME
+%import common.ESCAPED_STRING
+%import common.SIGNED_NUMBER
+%import common.WS
+%ignore WS
+%ignore /\/\/.*/ // Single line comments

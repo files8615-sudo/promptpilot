@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "PolicyPack",
+  "description": "Standard schema for the AI Runtime Governance Marketplace. Defines a distributable bundle of routing, security, and cost policies.",
+  "type": "object",
+  "required": ["pack_name", "version", "author", "policies"],
+  "properties": {
+    "pack_name": {
+      "type": "string",
+      "description": "Unique identifier for the Policy Pack (e.g., 'acme/hipaa-compliance')"
+    },
+    "version": {
+      "type": "string",
+      "description": "Semantic version of the pack (e.g., '1.0.0')"
+    },
+    "author": {
+      "type": "string"
+    },
+    "policies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rule_id", "type", "definition"],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "type": { 
+            "type": "string",
+            "enum": ["cost_guardrail", "data_loss_prevention", "residency_constraint", "failover_rule"]
+          },
+          "definition": {
+            "type": "object",
+            "description": "The AST or logical conditions defining the policy behavior."
+          }
+        }
+      }
+    }
+  }
+}

@@ -2,26 +2,69 @@ import logging
 import logging.handlers
 import os
 import json
+import re
+import hashlib
 import structlog
 from datetime import datetime
 from typing import Dict, Any
 
-import re
+
+# ── PII Scrubbing Filter (GDPR Article 5 — Data Minimisation) ──────────────
+# Intercepts every standard-library LogRecord and scrubs sensitive PII strings
+# before they are written to any handler (console, file, Datadog, Loki, etc.).
+_PII_PATTERNS = [
+    # Email addresses
+    (re.compile(r'[\w.\-+]+@[\w\-]+\.[\w.\-]+'), '[EMAIL_REDACTED]'),
+    # US Social Security Numbers  (NNN-NN-NNNN or NNNNNNNNN)
+    (re.compile(r'\b(?<!\d)(?:\d{3}-\d{2}-\d{4}|\d{9})(?!\d)\b'), '[SSN_REDACTED]'),
+    # Credit / debit card numbers (13-19 digits, optional dashes/spaces)
+    (re.compile(r'\b(?:\d[ -]?){13,19}\b'), '[CARD_REDACTED]'),
+    # Bearer JWT tokens  (eyJ… base64url)
+    (re.compile(r'Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+'), 'Bearer [JWT_REDACTED]'),
+    # Bare JWT tokens without Bearer prefix
+    (re.compile(r'\beyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b'), '[JWT_REDACTED]'),
+    # Generic API keys / secrets (sk-, pk-, key=<32+hex/base64 chars>)
+    (re.compile(r'(?:sk|pk|api[-_]?key|secret)[\-_]?[A-Za-z0-9]{20,}', re.IGNORECASE), '[APIKEY_REDACTED]'),
+    # Phone numbers (E.164 / US formats)
+    (re.compile(r'(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4,}'), '[PHONE_REDACTED]'),
+]
+
+
+class PIIScrubbingFilter(logging.Filter):
+    """
+    Standard-library logging.Filter that scrubs known PII patterns from every
+    LogRecord message and its formatted args before any handler writes it.
+
+    Attach to the root logger so coverage is universal:
+        logging.getLogger().addFilter(PIIScrubbingFilter())
+    """
+    def filter(self, record: logging.LogRecord) -> bool:  # always returns True
+        try:
+            from services.security.secret_scrubber import scrub_structured_data, scrub_string
+            # Scrub the message string
+            if isinstance(record.msg, str):
+                record.msg = scrub_string(record.msg)
+            # Scrub positional args that logging embeds via % formatting
+            if record.args:
+                record.args = scrub_structured_data(record.args)
+        except Exception:  # never let the filter crash the logger
+            pass
+        return True
+
+    @staticmethod
+    def _scrub(text: str) -> str:
+        from services.security.secret_scrubber import scrub_string
+        return scrub_string(text)
 
 def pii_scrubber(logger, log_method, event_dict):
-    """Scrub PII from log events."""
-    email_regex = re.compile(r'[\w\.-]+@[\w\.-]+\.\w+')
-    
-    # Scrub specific fields
-    if "raw_prompt" in event_dict and isinstance(event_dict["raw_prompt"], str):
-        event_dict["raw_prompt"] = "[REDACTED_PII]"
-        
-    # Recursively scrub strings for emails
-    for k, v in event_dict.items():
-        if isinstance(v, str):
-            event_dict[k] = email_regex.sub('[EMAIL_REDACTED]', v)
-            
+    """Scrub PII and secrets from structured log events recursively."""
+    from services.security.secret_scrubber import scrub_structured_data
+    try:
+        event_dict = scrub_structured_data(event_dict)
+    except Exception:
+        pass
     return event_dict
+
 
 def setup_logging():
     """Set up structured logging using structlog for observable JSON logging."""
@@ -63,6 +106,11 @@ def setup_logging():
     root_logger.setLevel(logging.INFO)
     for handler in root_logger.handlers[:]:
         root_logger.removeHandler(handler)
+
+    # Attach the PII scrubbing filter to the root logger so it covers EVERY
+    # handler that is attached now or in the future.
+    pii_filter = PIIScrubbingFilter()
+    root_logger.addFilter(pii_filter)
 
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
@@ -130,13 +178,37 @@ db_logger = StructuredLogger('database')
 llm_logger = StructuredLogger('llm')
 ws_logger = StructuredLogger('websocket')
 
+# G-OBS-1: Pseudonymize user_id in log lines (GDPR Art.5 data minimisation).
+# Set LOGGING_USER_ID_SALT to a random secret so the hash cannot be reversed.
+# Ops can reproduce the hash for a known user_id to correlate across log lines.
+_LOGGING_SALT = os.getenv("LOGGING_USER_ID_SALT", "")
+if not _LOGGING_SALT:
+    logging.getLogger(__name__).warning(
+        "LOGGING_USER_ID_SALT is not set — user_id pseudonymization uses no salt. "
+        "Set this env var in production to satisfy GDPR Art.5."
+    )
+
+
+def _pseudonymize_user_id(user_id) -> str:
+    """Return a 12-char hex SHA-256 pseudonym for a user_id.
+
+    G-OBS-1 FIX: Never log raw user_id — use this function instead.
+    The pseudonym is consistent within a salt rotation period, allowing
+    log correlation without exposing the real identifier.
+    """
+    if user_id is None:
+        return "none"
+    salted = f"{_LOGGING_SALT}:{user_id}"
+    return hashlib.sha256(salted.encode()).hexdigest()[:12]
+
+
 def log_api_request(method: str, path: str, status_code: int, duration: float, user_id: int = None):
-    """Log API request details."""
+    """Log API request details. user_id is pseudonymized (G-OBS-1)."""
     api_logger.info(
         f"API Request: {method} {path}",
         status_code=status_code,
         duration=f"{duration:.3f}s",
-        user_id=user_id
+        user_id_hash=_pseudonymize_user_id(user_id),
     )
 
 def log_auth_event(event: str, username: str, success: bool, **kwargs):

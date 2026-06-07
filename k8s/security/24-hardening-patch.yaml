@@ -1,0 +1,45 @@
+---
+# Kubernetes NetworkPolicy to mitigate Server-Side Request Forgery (SSRF)
+# Blocks AI worker pods from accessing Cloud Metadata APIs and internal cluster IPs
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: block-ssrf-metadata
+  namespace: ai-saas
+spec:
+  podSelector:
+    matchLabels:
+      app: worker-service
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32  # AWS/GCP Instance Metadata Service (IMDS)
+              - 10.0.0.0/8          # Internal K8s / VPC space
+              - 172.16.0.0/12       # Internal K8s / VPC space
+              - 192.168.0.0/16      # Internal K8s / VPC space
+---
+# OPA Gatekeeper Constraint to prevent Container Escape via Host Mounts
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sBannedPathMounts
+metadata:
+  name: block-host-mount-escapes
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    namespaces:
+      - ai-saas
+  parameters:
+    bannedPaths:
+      - /var/run/docker.sock
+      - /var/run/crio/crio.sock
+      - /etc/kubernetes
+      - /etc/shadow
+      - /root
+      - /sys
+      - /proc

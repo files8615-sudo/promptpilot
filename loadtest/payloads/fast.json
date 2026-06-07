@@ -1,0 +1,8 @@
+{
+  "raw_prompt": "Make this support response prompt short and clear.",
+  "audience": "support agents",
+  "output_format": "short answer",
+  "tone": "clear",
+  "target_mode": "fast",
+  "enable_optimization": false
+}

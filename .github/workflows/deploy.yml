@@ -1,0 +1,189 @@
+# ────────────────────────────────────────────────────────────────
+# CI/CD Pipeline — Build, Test, Deploy to GKE
+# ────────────────────────────────────────────────────────────────
+name: Deploy to GKE
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+env:
+  PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+  REGION: us-central1
+  CLUSTER_NAME: prompt-intel-production
+  REGISTRY: gcr.io/${{ secrets.GCP_PROJECT_ID }}
+
+jobs:
+  # ── 1. Test ────────────────────────────────────────────────────
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: test_db
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U test_user -d test_db"
+          --health-interval=10s --health-timeout=5s --health-retries=5
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd="redis-cli ping" --health-interval=10s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -x --tb=short -q
+        env:
+          DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_db
+          REDIS_URL: redis://localhost:6379/0
+          ENV: test
+
+  # ── 2. Build + Push Container Images ───────────────────────────
+  build:
+    needs: test
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # Workload Identity Federation
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - run: gcloud auth configure-docker
+
+      - id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "version=sha-${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Build API image
+        run: |
+          docker build \
+            -t $REGISTRY/api:${{ steps.meta.outputs.version }} \
+            -t $REGISTRY/api:latest \
+            -f Dockerfile .
+          docker push $REGISTRY/api:${{ steps.meta.outputs.version }}
+          docker push $REGISTRY/api:latest
+
+      - name: Build Worker image
+        run: |
+          docker build \
+            -t $REGISTRY/worker:${{ steps.meta.outputs.version }} \
+            -t $REGISTRY/worker:latest \
+            -f Dockerfile.worker .
+          docker push $REGISTRY/worker:${{ steps.meta.outputs.version }}
+          docker push $REGISTRY/worker:latest
+
+  # ── 3. Deploy to GKE ──────────────────────────────────────────
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location: ${{ env.REGION }}
+
+      - name: Update image tags in manifests
+        run: |
+          TAG=${{ needs.build.outputs.image_tag }}
+          sed -i "s|gcr.io/prompt-intel/api:latest|$REGISTRY/api:$TAG|g" k8s/*.yaml
+          sed -i "s|gcr.io/prompt-intel/worker:latest|$REGISTRY/worker:$TAG|g" k8s/*.yaml
+          sed -i "s|PROJECT_ID:REGION|$PROJECT_ID:$REGION|g" k8s/*.yaml
+
+      - name: Apply Kubernetes manifests
+        run: |
+          kubectl apply -f k8s/00-namespace.yaml
+          kubectl apply -f k8s/configmap.yaml
+          kubectl apply -f k8s/api-deployment.yaml
+          kubectl apply -f k8s/worker-deployment.yaml
+          kubectl apply -f k8s/hpa.yaml
+          kubectl apply -f k8s/ingress.yaml
+
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/prompt-api -n prompt-intel --timeout=300s
+          kubectl rollout status deployment/prompt-worker-fast -n prompt-intel --timeout=300s
+          kubectl rollout status deployment/prompt-worker-heavy -n prompt-intel --timeout=300s
+
+      - name: Verify multi-AZ spread
+        run: |
+          echo "=== Pod Distribution Across Zones ==="
+          kubectl get pods -n prompt-intel -o wide \
+            --sort-by='.spec.nodeName' \
+            -l app=prompt-api \
+            -o custom-columns='POD:metadata.name,NODE:spec.nodeName,ZONE:metadata.labels.topology\.kubernetes\.io/zone'
+
+  # ── 4. Terraform Plan (on PR) ──────────────────────────────────
+  terraform-plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - working-directory: infra/terraform
+        run: |
+          terraform init
+          terraform plan -var-file=environments/production.tfvars -out=tfplan
+          terraform show -no-color tfplan > plan.txt
+
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('infra/terraform/plan.txt', 'utf8');
+            const body = `## Terraform Plan\n\`\`\`\n${plan.substring(0, 60000)}\n\`\`\``;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });

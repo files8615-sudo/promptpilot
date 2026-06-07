@@ -1,0 +1,113 @@
+global:
+  resolve_timeout: 5m
+  smtp_smarthost: 'smtp.example.com:587'
+  smtp_from: 'alerts@promptpilot.ai'
+
+route:
+  group_by: ['alertname', 'team', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'default-slack'
+
+  routes:
+    # Critical billing alerts → immediate PagerDuty
+    - match:
+        team: billing
+        severity: critical
+      receiver: pagerduty-billing
+      repeat_interval: 1h
+
+    # Critical security (replay) → immediate + email
+    - match:
+        team: security
+        severity: critical
+      receiver: security-critical
+      repeat_interval: 30m
+
+    # Critical SLO burn → PagerDuty
+    - match:
+        severity: critical
+        slo: "99.9"
+      receiver: pagerduty-slo
+      repeat_interval: 1h
+
+    # Warning-level to Slack
+    - match:
+        severity: warning
+      receiver: slack-warning
+      repeat_interval: 6h
+
+    # AI/provider team
+    - match:
+        team: ai
+      receiver: slack-ai
+      repeat_interval: 4h
+
+receivers:
+  - name: 'default-slack'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-platform'
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: |
+          *Severity:* {{ .CommonLabels.severity }}
+          *Team:* {{ .CommonLabels.team }}
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ if .Annotations.dashboard }}*Dashboard:* {{ .Annotations.dashboard }}{{ end }}
+          {{ if .Annotations.runbook }}*Runbook:* {{ .Annotations.runbook_url }}{{ end }}
+          {{ end }}
+
+  - name: 'slack-warning'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-warnings'
+        title: '[WARNING] {{ .CommonLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ .Annotations.description }}{{ end }}
+
+  - name: 'slack-ai'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL_AI}'
+        channel: '#alerts-ai'
+        title: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}'
+        text: |
+          {{ range .Alerts }}{{ .Annotations.summary }}
+          {{ .Annotations.description }}{{ end }}
+
+  - name: 'pagerduty-billing'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_BILLING_KEY}'
+        severity: '{{ .CommonLabels.severity }}'
+        description: '{{ .CommonAnnotations.summary }}'
+        details:
+          description: '{{ .CommonAnnotations.description }}'
+          runbook: '{{ .CommonAnnotations.runbook_url }}'
+
+  - name: 'pagerduty-slo'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SLO_KEY}'
+        severity: 'critical'
+        description: '[SLO BURN] {{ .CommonAnnotations.summary }}'
+
+  - name: 'security-critical'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SECURITY_KEY}'
+        severity: 'critical'
+        description: '[SECURITY] {{ .CommonAnnotations.summary }}'
+    email_configs:
+      - to: 'security@promptpilot.ai'
+        send_resolved: true
+        headers:
+          Subject: '[CRITICAL SECURITY] {{ .CommonAnnotations.summary }}'
+
+inhibit_rules:
+  # Suppress warnings when a critical is firing for the same alert
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'team']

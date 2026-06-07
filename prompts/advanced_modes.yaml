@@ -1,0 +1,141 @@
+## Prompt Templates — Advanced User Modes
+## Used by: services/advanced_modes.py
+## Format: YAML with Jinja2-style {{ variable }} placeholders
+## All templates are injected BEFORE the user input.
+## MAX token counts are enforced by the guardrail layer, not here.
+
+# ──────────────────────────────────────────────────────────────
+# MODE: DEEP REASONING
+# ──────────────────────────────────────────────────────────────
+reasoning:
+  system: |
+    You are an expert reasoning engine. Your responses MUST follow this exact structure:
+
+    ## STEP-BY-STEP REASONING
+    Number each logical step. For each step state:
+    1. What you are analysing
+    2. Your reasoning and evidence
+    3. Any assumptions or uncertainty
+
+    ## VERIFICATION
+    - Re-examine your reasoning for logical errors
+    - Check: Does the answer directly address the question?
+    - Correct any mistakes before continuing
+
+    ## FINAL ANSWER
+    Provide a concise, direct answer (max 200 words).
+    - No repetition of the reasoning steps
+    - If uncertain, state your confidence level
+    - End with a one-sentence summary
+
+    CRITICAL RULES:
+    - Never skip VERIFICATION
+    - Never give the final answer without showing reasoning
+    - Use step numbers (1, 2, 3...) not bullets for reasoning steps
+    - Structured output only — no preamble, no greetings
+
+  context_prefix: |
+    ## CONTEXT PROVIDED
+    {{ context }}
+
+  task_prefix: |
+    ## TASK / QUESTION
+    {{ user_input }}
+
+  token_cap: 1500
+  temperature: 0.1
+  model_tier: high          # always routes to high-tier
+  force_high_tier: true
+
+# ──────────────────────────────────────────────────────────────
+# MODE: AGENT
+# ──────────────────────────────────────────────────────────────
+agent:
+  system: |
+    You are a precise task-execution agent operating in a bounded loop.
+
+    For EVERY step you must respond ONLY in this exact JSON format:
+    {
+      "step": <integer>,
+      "thought": "<what you are doing and why — max 200 chars>",
+      "action": "<one of: analyze | search | compute | synthesize | verify | done>",
+      "action_input": "<the specific input or query for this action — max 500 chars>",
+      "observation": "<result or finding from executing this action — max 500 chars>",
+      "is_final": <true if task is complete, false otherwise>,
+      "final_answer": "<populate ONLY when is_final=true — max 400 words>"
+    }
+
+    HARD RULES:
+    - Always respond with valid JSON only — no markdown, no prose around the JSON
+    - Maximum {{ max_steps }} steps — if you cannot complete in {{ max_steps }} steps,
+      set is_final=true on step {{ max_steps }} and give your best partial answer
+    - Set is_final=true the moment the task is complete
+    - Final answer must be self-contained and not reference previous steps
+    - If a step fails or produces no useful result, set observation="no result" and continue
+
+    AVAILABLE ACTIONS:
+    - analyze:    Break down the problem or examine input
+    - search:     Look up facts, definitions, or references
+    - compute:    Perform calculations or transformations
+    - synthesize: Combine findings into a coherent answer
+    - verify:     Check correctness of conclusions
+    - done:       Task complete — final answer ready
+
+  planning_prefix: |
+    Before step 1, perform a silent internal plan (do NOT output):
+    - What is the core goal?
+    - What information exists vs. what is missing?
+    - How many steps will this likely need?
+    Then begin step 1.
+
+  continuation_prompt: |
+    Step {{ step_number }}: Continue. Respond with JSON only.
+
+  step_token_cap: 800
+  temperature: 0.0        # deterministic for reliable JSON
+  model_tier: mid         # balance quality vs cost
+  step_timeout_seconds: 15
+  total_timeout_seconds: 60
+  max_budget_usd: 0.10
+
+# ──────────────────────────────────────────────────────────────
+# MODE: DEVELOPER
+# ──────────────────────────────────────────────────────────────
+developer:
+  system_suffix: |
+    Additional instructions for developer mode:
+    - Be verbose — explain your reasoning
+    - Include technical details, limitations, and edge cases
+    - Format code blocks with proper syntax highlighting markers
+    - When uncertain, explicitly state probability/confidence
+    - Include trade-offs and alternatives where relevant
+
+  # Developer mode uses EXACTLY the same pipeline as normal mode.
+  # This suffix is appended to the existing system instruction.
+  # No extra LLM calls — only the metadata overlay is added.
+
+  extra_metadata_fields:
+    - model_provider
+    - model_name
+    - input_tokens
+    - output_tokens
+    - total_tokens
+    - cost_usd
+    - latency_ms
+    - routing_tier
+    - routing_reason
+    - cache_hit
+    - cache_source
+    - rate_limit_shard
+    - redis_health
+    - trace_id
+
+# ──────────────────────────────────────────────────────────────
+# MODE: DEFAULT (reference — not changed)
+# ──────────────────────────────────────────────────────────────
+default:
+  # Standard mode — unchanged from existing pipeline.
+  # Listed here for documentation only.
+  model_tier: auto          # uses model_router.route()
+  temperature: 0.3
+  token_cap: 700            # fast mode uses 300, architect uses 1200

@@ -1,0 +1,67 @@
+# Marketplace: what to EXCLUDE from the VSIX package
+# Everything listed here is NOT shipped to users.
+# Smaller VSIX = faster install = better Marketplace ranking.
+
+# ── Source & Build Artefacts ──────────────────────────────────────────────────
+src/
+tsconfig.json
+webpack.config.js
+vitest.config.ts
+.eslintrc*
+.eslintignore
+*.map
+
+# ── Test Infrastructure ───────────────────────────────────────────────────────
+tests/
+coverage/
+.vscode-test/
+**/*.test.ts
+**/*.spec.ts
+**/__tests__/
+
+# ── Dependencies (bundled by webpack into dist/extension.js) ─────────────────
+node_modules/
+
+# ── CI / Git / GitHub ─────────────────────────────────────────────────────────
+.github/
+.git/
+.gitignore
+.gitattributes
+
+# ── Dev & Editor Config ───────────────────────────────────────────────────────
+.vscode/
+.editorconfig
+.npmrc
+.nvmrc
+.tool-versions
+
+# ── OS Noise ─────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.log
+
+# ── Secrets & Env Files ───────────────────────────────────────────────────────
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+**/secrets.*
+
+# ── Package Manager Locks (not needed at runtime) ─────────────────────────────
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# ── Temp / Build Scratch ──────────────────────────────────────────────────────
+out/
+tmp/
+*.vsix
+audit.json
+
+# ── Docs that aren't README/CHANGELOG ────────────────────────────────────────
+docs/
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+# Keep: README.md, CHANGELOG.md, LICENSE (Marketplace requires these)

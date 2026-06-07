@@ -1,0 +1,193 @@
+# Admiralty — Kubernetes Multi-Cluster Federation
+# Routes pods across clusters using virtual nodes and virtual pod bindings.
+# Architecture: one Admiralty Source Cluster (primary control plane) +
+#               N Target Clusters (execution regions)
+---
+# Install Admiralty CRDs (run: kubectl apply -f this file AFTER installing helm chart)
+# helm repo add admiralty https://charts.admiralty.io
+# helm install admiralty admiralty/multicluster-scheduler --namespace admiralty --create-namespace \
+#   --set global.targetSelf=true
+---
+# MulticlusterSchedulerProfile: controls which namespaces Admiralty manages
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: ClusterSchedulingProfile
+metadata:
+  name: ai-runtime-profile
+spec:
+  # Admiralty will manage pods in the ai-runtime namespace
+  # by auto-injecting multi-cluster scheduling annotations
+  targetNamespaces:
+    - ai-runtime
+  defaultTargetClusters:
+    - us-east-1
+    - eu-west-1
+    - ap-east-1
+  podSelectors:
+    - matchLabels:
+        admiralty.io/multicluster: "true"
+---
+# Source registration: register THIS cluster as a source in the federation
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: Source
+metadata:
+  name: ai-runtime-source
+  namespace: admiralty
+spec:
+  serviceAccountName: admiralty-source
+---
+# Target registrations: one per remote cluster
+# Each Target points to the remote cluster's kubeconfig secret
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: Target
+metadata:
+  name: us-east-1
+  namespace: admiralty
+spec:
+  kubeconfigSecret:
+    name: kubeconfig-us-east-1
+    namespace: admiralty
+---
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: Target
+metadata:
+  name: eu-west-1
+  namespace: admiralty
+spec:
+  kubeconfigSecret:
+    name: kubeconfig-eu-west-1
+    namespace: admiralty
+---
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: Target
+metadata:
+  name: ap-east-1
+  namespace: admiralty
+spec:
+  kubeconfigSecret:
+    name: kubeconfig-ap-east-1
+    namespace: admiralty
+---
+# Example: AI Runtime worker deployment with Admiralty multi-cluster scheduling
+# The annotation triggers Admiralty to consider all registered target clusters
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-runtime-worker
+  namespace: ai-runtime
+  labels:
+    app: ai-runtime-worker
+    component: dag-executor
+spec:
+  replicas: 50   # Admiralty distributes these across all target clusters
+  selector:
+    matchLabels:
+      app: ai-runtime-worker
+  template:
+    metadata:
+      labels:
+        app: ai-runtime-worker
+      annotations:
+        # Tell Admiralty to consider all clusters
+        multicluster.admiralty.io/elect: ""
+        # Prefer the cluster closest to the tenant's region (topology-aware)
+        multicluster.admiralty.io/no-cross-zone-placement: "false"
+    spec:
+      # Topology spread for zone-awareness within each cluster
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: ai-runtime-worker
+      containers:
+        - name: worker
+          image: ai-runtime/worker:latest
+          env:
+            - name: REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: cluster-config
+                  key: region
+            - name: CLUSTER_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: cluster-config
+                  key: cluster_id
+            - name: NATS_URL
+              value: "nats://nats.nats.svc.cluster.local:4222"
+            - name: REDIS_ADDR
+              value: "redis-master.redis.svc.cluster.local:6379"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 2000m
+              memory: 4Gi
+          ports:
+            - containerPort: 8080
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 5
+---
+# ClusterTarget for capacity-aware scheduling
+# Admiralty uses this to know the current state of each target cluster
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: ClusterTarget
+metadata:
+  name: ai-runtime-capacity
+  namespace: admiralty
+spec:
+  # Admiralty will use the target cluster's node capacity for bin-packing decisions
+  # Additional capacity hints can be provided via annotations on target cluster nodes
+  clusterLabels:
+    tier: production
+    platform: ai-runtime
+---
+# Namespace mapping: ensure ai-runtime namespace exists in all target clusters
+apiVersion: multicluster.admiralty.io/v1alpha1
+kind: NamespaceMapping
+metadata:
+  name: ai-runtime-ns
+  namespace: admiralty
+spec:
+  sourceNamespace: ai-runtime
+  targetNamespace: ai-runtime
+  targets:
+    - us-east-1
+    - eu-west-1
+    - ap-east-1
+---
+# RBAC for Admiralty to manage pods in ai-runtime namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: admiralty-ai-runtime
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, endpoints, configmaps]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [multicluster.admiralty.io]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: admiralty-ai-runtime
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admiralty-ai-runtime
+subjects:
+  - kind: ServiceAccount
+    name: admiralty
+    namespace: admiralty

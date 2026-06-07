@@ -1,0 +1,41 @@
+﻿
+============================================================
+  PLATFORM INTEGRATION VALIDATION
+  2026-05-09T17:36:08Z
+============================================================
+
+
+[SECTION 1] Core Connectivity
+----------------------------------------
+python : Traceback (most recent call last):
+At line:1 char:1
++ python scripts/full_platform_validation.py 2>&1 | Out-File -Encoding  ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Users\omkar\OneDrive\Desktop\Agent_Promte\scripts\full_platform_validation.py", line 31, in check
+    print(f"{icon} [{duration_ms:>4}ms] {name}: {detail}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\omkar\AppData\Local\Programs\Python\Python314\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\u2705' in position 0: character maps to <undefined>
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "C:\Users\omkar\OneDrive\Desktop\Agent_Promte\scripts\full_platform_validation.py", line 85, in <module>
+    check("backend:health_liveness",
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        lambda: (http_get("/health/live")[0] == 200,
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"HTTP {http_get('/health/live')[0]}"))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\omkar\OneDrive\Desktop\Agent_Promte\scripts\full_platform_validation.py", line 40, in check
+    print(f"\U0001f4a5 [{duration_ms:>4}ms] {name}: ERROR ù {e}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\omkar\AppData\Local\Programs\Python\Python314\Lib\encodings\cp1252.py", line 19, in encode
+    return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+           ~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'charmap' codec can't encode character '\U0001f4a5' in position 0: character maps to <undefined>

@@ -1,0 +1,268 @@
+name: Release — Build, Sign & Publish to Marketplace
+
+# Trigger: push a semver tag (e.g. v0.2.0) or manually via workflow_dispatch
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run — build & validate but do NOT publish'
+        required: false
+        default: 'true'
+        type: boolean
+
+permissions:
+  contents: write    # create GitHub Release + upload assets
+  id-token: write    # OIDC for attestation (GitHub Artifact Attestations)
+
+jobs:
+  # ── Stage 1: Type check + tests ─────────────────────────────────────────────
+  validate:
+    name: Validate (typecheck + lint + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+
+      - name: Clean install (ci — reproducible lockfile)
+        run: npm ci
+
+      - name: TypeScript type check
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint --if-present
+
+      - name: Unit tests
+        run: npm run test --if-present
+
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+
+  # ── Stage 2: Deterministic production build ──────────────────────────────────
+  build:
+    name: Production Build (webpack tree-shake)
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+
+      - name: Clean install
+        run: npm ci
+
+      - name: Production webpack build
+        run: npm run build:prod
+        env:
+          NODE_ENV: production
+
+      - name: Verify bundle exists and is non-empty
+        run: |
+          test -f dist/extension.js || { echo "❌ dist/extension.js missing"; exit 1; }
+          size=$(stat -c%s dist/extension.js 2>/dev/null || stat -f%z dist/extension.js)
+          echo "Bundle size: ${size} bytes"
+          [ "$size" -gt 0 ] || { echo "❌ Bundle is empty"; exit 1; }
+          # Gate: fail if over 3 MB (signals accidental bundling of node_modules)
+          [ "$size" -lt 3145728 ] || { echo "❌ Bundle exceeds 3 MB ($size bytes). Audit imports."; exit 1; }
+
+      - name: Upload build artefacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ── Stage 3: Package VSIX ─────────────────────────────────────────────────────
+  package:
+    name: Package VSIX
+    needs: build
+    runs-on: ubuntu-latest
+    outputs:
+      vsix_name: ${{ steps.pkg.outputs.vsix_name }}
+      vsix_sha256: ${{ steps.integrity.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+
+      - name: Clean install
+        run: npm ci
+
+      - name: Download build artefacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Extract version from package.json
+        id: meta
+        run: |
+          version=$(node -p "require('./package.json').version")
+          name=$(node -p "require('./package.json').name")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "name=${name}"       >> "$GITHUB_OUTPUT"
+
+      - name: Validate package.json manifest fields
+        run: |
+          node -e "
+            const p = require('./package.json');
+            const required = ['name','displayName','description','version','engines','categories','main'];
+            const missing = required.filter(k => !p[k]);
+            if (missing.length) { console.error('❌ Missing manifest fields:', missing); process.exit(1); }
+            if (!p.engines.vscode) { console.error('❌ engines.vscode not set'); process.exit(1); }
+            if (!p.repository) { console.warn('⚠️  repository field missing — recommended for Marketplace'); }
+            console.log('✅ Manifest valid:', p.name, p.version);
+          "
+
+      - name: Package VSIX (no bundled node_modules)
+        id: pkg
+        run: |
+          npx @vscode/vsce package --no-dependencies --out "./${{ steps.meta.outputs.name }}-${{ steps.meta.outputs.version }}.vsix"
+          vsix=$(ls *.vsix)
+          echo "vsix_name=${vsix}" >> "$GITHUB_OUTPUT"
+          echo "Packaged: ${vsix}"
+
+      - name: Generate SHA-256 integrity checksums
+        id: integrity
+        run: |
+          sha=$(sha256sum "${{ steps.pkg.outputs.vsix_name }}" | awk '{print $1}')
+          echo "sha256=${sha}" >> "$GITHUB_OUTPUT"
+          echo "${sha}  ${{ steps.pkg.outputs.vsix_name }}" > checksums.sha256.txt
+          echo "SHA-256: ${sha}"
+
+      - name: Validate VSIX contents (no secrets, no node_modules)
+        run: |
+          # Unzip and scan for forbidden paths
+          mkdir -p /tmp/vsix-scan
+          cp "${{ steps.pkg.outputs.vsix_name }}" /tmp/vsix-scan/ext.vsix
+          cd /tmp/vsix-scan
+          unzip -q ext.vsix -d contents
+          echo "--- VSIX contents ---"
+          find contents -type f | sort
+          # Fail if node_modules present in package
+          if find contents -type d -name node_modules | grep -q .; then
+            echo "❌ node_modules found inside VSIX — fix .vscodeignore"; exit 1
+          fi
+          # Fail if .env files present
+          if find contents -name ".env*" | grep -q .; then
+            echo "❌ .env file found inside VSIX — fix .vscodeignore"; exit 1
+          fi
+          # Fail if private keys present
+          if find contents \( -name "*.pem" -o -name "*.key" -o -name "id_rsa*" \) | grep -q .; then
+            echo "❌ Private key file found inside VSIX"; exit 1
+          fi
+          echo "✅ VSIX contents are clean"
+
+      - name: Upload VSIX artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vsix
+          path: |
+            ${{ steps.pkg.outputs.vsix_name }}
+            checksums.sha256.txt
+          if-no-files-found: error
+
+  # ── Stage 4: GitHub Release + Marketplace Publish ─────────────────────────────
+  release:
+    name: GitHub Release & Marketplace Publish
+    needs: package
+    runs-on: ubuntu-latest
+    # Only publish on real semver tags (not dry-run dispatch)
+    if: >
+      startsWith(github.ref, 'refs/tags/v') &&
+      github.event.inputs.dry_run != 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.x'
+          cache: 'npm'
+
+      - name: Clean install
+        run: npm ci
+
+      - name: Download VSIX artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: vsix
+
+      - name: Verify VSIX integrity before publish
+        run: |
+          vsix="${{ needs.package.outputs.vsix_name }}"
+          expected="${{ needs.package.outputs.vsix_sha256 }}"
+          actual=$(sha256sum "${vsix}" | awk '{print $1}')
+          if [ "${actual}" != "${expected}" ]; then
+            echo "❌ VSIX integrity check FAILED"
+            echo "   Expected: ${expected}"
+            echo "   Actual:   ${actual}"
+            exit 1
+          fi
+          echo "✅ VSIX integrity verified: ${actual}"
+
+      - name: Extract version & changelog section
+        id: meta
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # Extract changelog section for this version (between first two ## headings)
+          if [ -f CHANGELOG.md ]; then
+            notes=$(awk "/^## \[?${version}\]?/{found=1; next} found && /^## /{exit} found{print}" CHANGELOG.md)
+            echo "notes<<EOF" >> "$GITHUB_OUTPUT"
+            echo "${notes:-Release ${version}}" >> "$GITHUB_OUTPUT"
+            echo "EOF" >> "$GITHUB_OUTPUT"
+          else
+            echo "notes=Release ${version}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Universal AI Extension v${{ steps.meta.outputs.version }}
+          body: |
+            ${{ steps.meta.outputs.notes }}
+
+            ---
+            **Artefact SHA-256:**
+            ```
+            ${{ needs.package.outputs.vsix_sha256 }}  ${{ needs.package.outputs.vsix_name }}
+            ```
+          files: |
+            ${{ needs.package.outputs.vsix_name }}
+            checksums.sha256.txt
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+
+      - name: Publish to VS Code Marketplace
+        run: npx @vscode/vsce publish --no-dependencies --packagePath "${{ needs.package.outputs.vsix_name }}"
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+
+      - name: Post-publish summary
+        run: |
+          echo "## 🚀 Release Complete" >> "$GITHUB_STEP_SUMMARY"
+          echo ""                        >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |"       >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|"               >> "$GITHUB_STEP_SUMMARY"
+          echo "| Version | \`${{ steps.meta.outputs.version }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| VSIX | \`${{ needs.package.outputs.vsix_name }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| SHA-256 | \`${{ needs.package.outputs.vsix_sha256 }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Marketplace | [View Extension](https://marketplace.visualstudio.com/items?itemName=universal-ai-extension) |" >> "$GITHUB_STEP_SUMMARY"

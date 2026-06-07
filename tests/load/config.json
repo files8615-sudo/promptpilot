@@ -1,0 +1,77 @@
+{
+  "target": {
+    "base_url": "http://127.0.0.1:8000",
+    "endpoint": "/analyze-prompt"
+  },
+  "slo": {
+    "p95_ms": 1200,
+    "p99_ms": 2500,
+    "error_rate_max": 0.01,
+    "queue_acceptance_min": 0.98
+  },
+  "load_profile": {
+    "require_baseline_pass_for_heavy_phases": true,
+    "phases": [
+      {
+        "name": "baseline_staged",
+        "enabled": true,
+        "start_rate": 100,
+        "stages": [
+          {
+            "target_rate": 100,
+            "duration": "45s"
+          },
+          {
+            "target_rate": 300,
+            "duration": "45s"
+          },
+          {
+            "target_rate": 600,
+            "duration": "60s"
+          },
+          {
+            "target_rate": 1000,
+            "duration": "75s"
+          }
+        ],
+        "pre_allocated_vus": 200,
+        "max_vus": 2500
+      },
+      {
+        "name": "ramp_hold",
+        "enabled": false,
+        "start_rate": 100,
+        "target_rate": 1000,
+        "ramp_duration": "2m",
+        "hold_duration": "3m",
+        "pre_allocated_vus": 200,
+        "max_vus": 2500
+      },
+      {
+        "name": "spike",
+        "enabled": false,
+        "target_rate": 1400,
+        "duration": "60s",
+        "pre_allocated_vus": 200,
+        "max_vus": 2800
+      },
+      {
+        "name": "soak",
+        "enabled": false,
+        "target_rate": 750,
+        "duration": "10m",
+        "pre_allocated_vus": 200,
+        "max_vus": 2200
+      }
+    ]
+  },
+  "observability": {
+    "docker_stats_interval_seconds": 5,
+    "containers": [
+      "agent_promte-api-1",
+      "agent_promte-worker-1",
+      "agent_promte-redis-1",
+      "agent_promte-db-1"
+    ]
+  }
+}

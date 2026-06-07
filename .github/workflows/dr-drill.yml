@@ -1,0 +1,79 @@
+name: Quarterly DR Drill
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Reason for manual drill trigger"
+        required: false
+        default: "Manual drill"
+  schedule:
+    # Run at 09:00 UTC on the 1st of January, April, July, October (Monday)
+    - cron: "0 9 1 */3 1"
+
+jobs:
+  dr-drill:
+    name: Run Disaster-Recovery Drill
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      # RPO / RTO targets (override from secrets if needed)
+      RPO_TARGET_SEC: ${{ vars.RPO_TARGET_SEC || '300' }}
+      RTO_TARGET_SEC: ${{ vars.RTO_TARGET_SEC || '900' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run DR Drill
+        id: drill
+        run: |
+          python - <<'EOF'
+          import asyncio
+          import json
+          import os
+          import sys
+
+          from services.disaster_recovery.dr_orchestrator import run_dr_drill
+
+          result = asyncio.run(run_dr_drill())
+
+          report_path = f"dr-drill-report-${{ github.run_id }}.json"
+          with open(report_path, "w") as f:
+              json.dump(result, f, indent=2, default=str)
+
+          print(json.dumps(result, indent=2, default=str))
+
+          if not result.get("rpo_pass"):
+              print(f"\n❌  RPO FAILED: actual={result['validation_report']['rpo']['actual_seconds']}s "
+                    f"target={result['validation_report']['rpo']['target_seconds']}s", file=sys.stderr)
+              sys.exit(1)
+
+          if not result.get("rto_pass"):
+              print(f"\n❌  RTO FAILED: actual={result['validation_report']['rto']['actual_seconds']}s "
+                    f"target={result['validation_report']['rto']['target_seconds']}s", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"\n✅  DR Drill PASSED — RPO={result['validation_report']['rpo']['actual_seconds']}s "
+                f"RTO={result['validation_report']['rto']['actual_seconds']}s")
+          EOF
+
+      - name: Upload DR Drill Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dr-drill-report-${{ github.run_id }}
+          path: dr-drill-report-${{ github.run_id }}.json
+          retention-days: 90

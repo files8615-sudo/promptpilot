@@ -1,0 +1,150 @@
+services:
+
+  db:
+    image: postgres:16
+    # max_connections: 20 pods × 9 workers × pool_size=7 = 1,260 + headroom
+    # shared_buffers: 25% of RAM (assumes 4GB container)
+    # effective_cache_size: 75% of total RAM for planner hints
+    command: >
+      postgres
+      -c max_connections=1500
+      -c shared_buffers=1GB
+      -c effective_cache_size=3GB
+      -c work_mem=4MB
+      -c maintenance_work_mem=256MB
+      -c wal_buffers=16MB
+      -c checkpoint_completion_target=0.9
+      -c random_page_cost=1.1
+    environment:
+      POSTGRES_DB: appuser
+      POSTGRES_USER: appuser
+      # SECURITY: Use a strong password via env var. Never use "password" in production.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    # SECURITY (F-08): Bind only to localhost, NOT 0.0.0.0.
+    # Application containers connect via the internal Docker network (db:5432).
+    # Remove this ports block entirely in production — no host exposure needed.
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U appuser -d appuser"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    environment:
+      - DATABASE_URL=postgres://appuser:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/appuser
+      # MAX_CLIENT_CONN: total inbound connections from all pods/clients
+      - MAX_CLIENT_CONN=10000
+      # DEFAULT_POOL_SIZE × users must stay below PG max_connections
+      - DEFAULT_POOL_SIZE=100
+      # Hard cap on actual server-side PG connections (safety net below PG limit)
+      - MAX_DB_CONNECTIONS=1400
+      - POOL_MODE=transaction
+      - LISTEN_PORT=6432
+      # SECURITY (F-04): scram-sha-256 replaces plain-text auth.
+      # Passwords are never transmitted in cleartext between app and PgBouncer.
+      - AUTH_TYPE=scram-sha-256
+      # Reclaim idle server connections after 30s (reduces PG connection pressure)
+      - SERVER_IDLE_TIMEOUT=30
+      # Drop zombie client connections after 60s
+      - CLIENT_IDLE_TIMEOUT=60
+      - SERVER_CONNECT_TIMEOUT=5
+    # SECURITY (F-15): Bind only to localhost — not exposed to host network.
+    ports:
+      - "127.0.0.1:6432:6432"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Redis Queue: durable, fail-closed — never evicts job payloads
+  # SECURITY (F-07): requirepass and loopback-only binding added.
+  redis-queue:
+    image: redis:7
+    command: >
+      redis-server
+      --maxmemory-policy noeviction
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      --bind 127.0.0.1
+    # No host port exposure — app containers connect via internal network (redis-queue:6379)
+    expose:
+      - "6379"
+    volumes:
+      - redis-queue-data:/data
+
+  # Redis Cache: ephemeral, auto-evicts under memory pressure
+  # SECURITY (F-07): requirepass and loopback-only binding added.
+  redis-cache:
+    image: redis:7
+    command: >
+      redis-server
+      --maxmemory 512mb
+      --maxmemory-policy allkeys-lru
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+      --bind 127.0.0.1
+    # No host port exposure — app containers connect via internal network (redis-cache:6379)
+    expose:
+      - "6379"
+
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis-queue
+      - redis-cache
+      - db
+    env_file:
+      - .env.docker
+    # ── SECURITY: No live source-code volume mount ──────────────────────────
+    # The .:/app mount has been removed. It exposed .env, keys/, and all
+    # source code (including secrets) to any process inside the container.
+    # The Dockerfile COPY step bakes the built artifact into the image.
+    # For local hot-reload during development ONLY, uncomment the line below
+    # and ensure .env and keys/ are excluded via .dockerignore:
+    #   volumes:
+    #     - .:/app
+
+  worker-fast:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: python scripts/run_v2_worker.py --queue fast
+    depends_on:
+      - redis-queue
+      - db
+    env_file:
+      - .env.docker
+
+  worker-heavy:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: python scripts/run_v2_worker.py --queue heavy
+    depends_on:
+      - redis-queue
+      - db
+    env_file:
+      - .env.docker
+
+  worker-optimization:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    command: python scripts/run_v2_worker.py --queue optimization
+    depends_on:
+      - redis-queue
+      - db
+    env_file:
+      - .env.docker
+
+volumes:
+  pgdata:
+  redis-queue-data:

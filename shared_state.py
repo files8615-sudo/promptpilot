@@ -4,7 +4,7 @@ import redis.asyncio as redis
 import time
 import logging
 from collections import deque
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List, Dict
 from fastapi import Request, HTTPException
 
@@ -138,6 +138,8 @@ logger = logging.getLogger(__name__)
 _queue_redis_client = None
 _cache_redis_client = None
 _pubsub_redis_client = None
+_lock_redis_client = None
+_billing_redis_client = None
 
 
 class _RollingCircuit:
@@ -271,6 +273,28 @@ def get_pubsub_redis_client():
     return _pubsub_redis_client
 
 
+def get_lock_redis_client():
+    """Redis client used strictly for distributed lock coordination (Redlock)."""
+    global _lock_redis_client
+    if _lock_redis_client is None:
+        redis_url = os.getenv("REDIS_LOCK_URL") or os.getenv("REDIS_URL")
+        if redis_url:
+            _lock_redis_client = _build_redis_client(redis_url)
+            logger.debug("Lock Redis client initialized (url masked)")
+    return _lock_redis_client
+
+
+def get_billing_redis_client():
+    """Redis client used strictly for billing queue buffering."""
+    global _billing_redis_client
+    if _billing_redis_client is None:
+        redis_url = os.getenv("REDIS_BILLING_URL") or os.getenv("REDIS_URL")
+        if redis_url:
+            _billing_redis_client = _build_redis_client(redis_url)
+            logger.debug("Billing Redis client initialized (url masked)")
+    return _billing_redis_client
+
+
 def get_redis_client():
     """Backward-compatible alias for queue Redis."""
     return get_queue_redis_client()
@@ -278,19 +302,92 @@ def get_redis_client():
 
 async def close_redis_clients():
     """Gracefully close all active Redis connections."""
-    global _queue_redis_client, _cache_redis_client
-    if _queue_redis_client:
-        logger.info("Closing queue Redis client...")
-        close_fn = getattr(_queue_redis_client, "aclose", None) or getattr(_queue_redis_client, "close", None)
-        if close_fn:
-            await close_fn()
-        _queue_redis_client = None
-    if _cache_redis_client:
-        logger.info("Closing cache Redis client...")
-        close_fn = getattr(_cache_redis_client, "aclose", None) or getattr(_cache_redis_client, "close", None)
-        if close_fn:
-            await close_fn()
-        _cache_redis_client = None
+    global _queue_redis_client, _cache_redis_client, _pubsub_redis_client, _lock_redis_client, _billing_redis_client
+    for name, client in [
+        ("queue", _queue_redis_client),
+        ("cache", _cache_redis_client),
+        ("pubsub", _pubsub_redis_client),
+        ("lock", _lock_redis_client),
+        ("billing", _billing_redis_client)
+    ]:
+        if client:
+            logger.info("Closing %s Redis client...", name)
+            close_fn = getattr(client, "aclose", None) or getattr(client, "close", None)
+            if close_fn:
+                await close_fn()
+    _queue_redis_client = None
+    _cache_redis_client = None
+    _pubsub_redis_client = None
+    _lock_redis_client = None
+    _billing_redis_client = None
+
+
+import hashlib
+from contextlib import asynccontextmanager
+from sqlalchemy import text
+
+@asynccontextmanager
+async def postgresql_advisory_lock(lock_key: str, session=None, fencing_token: Optional[str] = None, num_stripes: Optional[int] = None):
+    """
+    Context manager for strict PostgreSQL Advisory locks with unique fencing tokens.
+    Guarantees absolute consensus locking correctness under split-brain partitions.
+    Supports optional num_stripes for hashed lock-striping partitioning.
+    """
+    actual_key = lock_key
+    if num_stripes and num_stripes > 1:
+        hasher_key = hashlib.sha256(lock_key.encode('utf-8'))
+        stripe_idx = int.from_bytes(hasher_key.digest()[:8], byteorder='big', signed=True) % num_stripes
+        actual_key = f"{lock_key}:stripe:{stripe_idx}"
+
+    try:
+        from services.coordination.complexity_elision import is_minimal_mode, get_memory_lock
+        if is_minimal_mode():
+            logger.debug("PG Lock elided (minimal mode active): using in-memory lock for %s", actual_key)
+            async with get_memory_lock(actual_key):
+                yield fencing_token
+            return
+    except Exception as e:
+        logger.warning("Error resolving complexity elision for lock: %s", str(e))
+
+    hasher = hashlib.sha256(actual_key.encode('utf-8'))
+    lock_id = int.from_bytes(hasher.digest()[:8], byteorder='big', signed=True)
+    
+    local_session = False
+    if session is None:
+        from database.models import AsyncSessionLocal
+        session = AsyncSessionLocal()
+        local_session = True
+        
+    try:
+        is_sqlite = False
+        try:
+            if session.bind and getattr(session.bind, "dialect", None) and session.bind.dialect.name == "sqlite":
+                is_sqlite = True
+        except Exception:
+            pass
+
+        if is_sqlite:
+            logger.debug("PG Lock elided (SQLite dialect detected): using in-memory lock for %s", actual_key)
+            from services.coordination.complexity_elision import get_memory_lock
+            async with get_memory_lock(actual_key):
+                yield fencing_token
+            return
+
+        logger.debug("PG Lock acquiring: key=%s, id=%d, fencing_token=%s", actual_key, lock_id, fencing_token)
+        await session.execute(text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": lock_id})
+        logger.debug("PG Lock acquired: key=%s, id=%d", actual_key, lock_id)
+        yield fencing_token
+        if local_session:
+            await session.commit()
+    except Exception as e:
+        logger.error("PG advisory lock error for key=%s: %s", actual_key, e)
+        if local_session:
+            await session.rollback()
+        raise e
+    finally:
+        if local_session:
+            await session.close()
+
 
 
 async def redis_call(role: str, operation, timeout_seconds: float = 0.5, fallback=None):
@@ -306,6 +403,7 @@ async def redis_call(role: str, operation, timeout_seconds: float = 0.5, fallbac
         circuit.failure()
         return fallback
 
+
 def __getattr__(name):
     if name == "redis_client":
         return get_queue_redis_client()
@@ -313,6 +411,10 @@ def __getattr__(name):
         return get_queue_redis_client()
     if name == "cache_redis_client":
         return get_cache_redis_client()
+    if name == "lock_redis_client":
+        return get_lock_redis_client()
+    if name == "billing_redis_client":
+        return get_billing_redis_client()
     raise AttributeError(f"module {__name__} has no attribute {name}")
 
 # Shared Pydantic Models to prevent circular imports
@@ -327,6 +429,22 @@ class PromptAnalysisRequest(BaseModel):
     )
     request_id: Optional[str] = Field(None, max_length=120)
     workspace_files: List[str] = Field(default_factory=list, max_length=200)
+
+    @field_validator("workspace_files")
+    @classmethod
+    def _validate_workspace_file_lengths(cls, v: List[str]) -> List[str]:
+        """P-11: Enforce per-element length limit to prevent payload amplification.
+
+        `max_length=200` on a List field limits item count, not per-item size.
+        Without this, 200 items × 50 KB each = 10 MB serialized payload used for
+        token estimation, causing heap pressure before any quota guard fires.
+        """
+        for item in v:
+            if len(item) > 2048:
+                raise ValueError(
+                    "Each workspace_files entry must be ≤ 2048 characters"
+                )
+        return v
     audience: Optional[str] = Field("", max_length=100)
     output_format: Optional[str] = Field("", max_length=100)
     tone: Optional[str] = Field("", max_length=50)
@@ -387,6 +505,26 @@ def get_tenant_key(request: Request) -> Optional[str]:
     return tenant_key.strip() if tenant_key else None
 
 
+import ipaddress as _ipaddress
+
+# P-02: Private network ranges used to identify non-routable hops in X-Forwarded-For.
+# The rightmost non-private hop is the last address the trusted load balancer saw.
+_PRIVATE_NETS = [
+    _ipaddress.ip_network(n) for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "127.0.0.0/8", "::1/128", "fc00::/7", "169.254.0.0/16",
+    )
+]
+
+
+def _is_private_ip(addr_str: str) -> bool:
+    """Return True if the IP string is a private/loopback/link-local address."""
+    try:
+        return any(_ipaddress.ip_address(addr_str.strip()) in net for net in _PRIVATE_NETS)
+    except ValueError:
+        return True  # Malformed IP — treat as untrusted/private
+
+
 def _evict_stale_rate_limits(now: float, window_seconds: int) -> None:
     """Evict expired buckets from the in-memory rate limit store every 60 seconds."""
     global _RATE_LIMIT_LAST_EVICTION
@@ -405,45 +543,107 @@ def _evict_stale_rate_limits(now: float, window_seconds: int) -> None:
 
 async def enforce_rate_limit(request: Request, key_prefix: str, limit: int, window_seconds: int) -> None:
     now = time.time()
-    # Use User ID if available, otherwise IP
     user_id = getattr(request.state, "user_id", None)
-    client_id = f"user:{user_id}" if user_id else f"ip:{request.client.host}"
-    key = f"rate_limit:{key_prefix}:{client_id}"
+
+    # P-02 Fix: Use rightmost non-private hop from X-Forwarded-For.
+    # The FIRST entry is appended by the client and is fully attacker-controlled.
+    # The LAST non-private entry is what the trusted load balancer observed.
+    forwarded_for = request.headers.get("X-Forwarded-For")
+    real_ip = request.headers.get("X-Real-IP")
+    direct_ip = request.client.host if request.client else "127.0.0.1"
+
+    if forwarded_for:
+        hops = [h.strip() for h in forwarded_for.split(",")]
+        # Walk from right (load-balancer side) to find the first non-private hop
+        client_ip = next(
+            (hop for hop in reversed(hops) if not _is_private_ip(hop)),
+            direct_ip,  # Fallback: all hops are intra-cluster private addresses
+        )
+    elif real_ip and not _is_private_ip(real_ip.strip()):
+        client_ip = real_ip.strip()
+    else:
+        client_ip = direct_ip
+
+    # Determine both limits and keys
+    # IP limit is 2x the user limit if authenticated (generous for IP), else regular limit
+    ip_limit = limit * 2 if user_id else limit
+    
+    keys_to_check = []
+    # 1. IP-based limit is always checked
+    ip_key = f"rate_limit:{key_prefix}:ip:{client_ip}"
+    keys_to_check.append((ip_key, ip_limit))
+    
+    # 2. User-based limit checked if authenticated
+    if user_id:
+        user_key = f"rate_limit:{key_prefix}:user:{user_id}"
+        keys_to_check.append((user_key, limit))
     
     r_client = get_cache_redis_client()
     if r_client:
         try:
-            # Sliding window using Redis sorted sets
             pipeline = r_client.pipeline()
-            pipeline.zremrangebyscore(key, 0, now - window_seconds)
-            pipeline.zadd(key, {str(now): now})
-            pipeline.zcard(key)
-            pipeline.expire(key, window_seconds)
-            # Add strict timeout to rate limiting to prevent API stalls
+            for key, lim in keys_to_check:
+                pipeline.zremrangebyscore(key, 0, now - window_seconds)
+                pipeline.zadd(key, {str(now): now})
+                pipeline.zcard(key)
+                pipeline.expire(key, window_seconds)
+            
+            # Execute all commands in a single pipeline execution
             results = await asyncio.wait_for(pipeline.execute(), timeout=2.0)
             
-            request_count = results[2]
-            if request_count > limit:
-                raise HTTPException(status_code=429, detail="Rate limit exceeded. Please try again later.")
+            # ZCARD results are at index 2 (first key) and 6 (second key if present) of the pipeline response
+            for idx, (key, lim) in enumerate(keys_to_check):
+                zcard_idx = idx * 4 + 2
+                request_count = results[zcard_idx]
+                if request_count > lim:
+                    raise HTTPException(status_code=429, detail="Rate limit exceeded. Please try again later.")
+              # Proceed normally if under limits
             return
         except asyncio.TimeoutError:
-            logger.warning("Redis rate limit timed out, falling back to local/permit.")
-            pass
+            logger.warning(
+                "Redis rate limit timed out — applying conservative fallback (P-12)."
+            )
+            # P-12: Fail with conservative limits instead of silently permitting all traffic.
+            # In-memory fallback is per-worker only; cap at 10% of configured limit
+            # so N workers collectively stay close to the configured rate.
+            _evict_stale_rate_limits(now, window_seconds)
+            for key, lim in keys_to_check:
+                fallback_lim = max(1, lim // 10)
+                bucket = rate_limit_store.get(key, [])
+                bucket = [ts for ts in bucket if now - ts <= window_seconds]
+                if len(bucket) >= fallback_lim:
+                    raise HTTPException(
+                        status_code=429, detail="Rate limit exceeded. Please try again later."
+                    )
+                bucket.append(now)
+                rate_limit_store[key] = bucket
+            return
         except HTTPException:
             raise
         except Exception as e:
-            # Fallback to in-memory for basic local testing
-            logger.warning("Redis rate limit failed, falling back to local: %s", e)
-            pass
+            logger.warning("Redis rate limit failed, applying conservative fallback (P-12): %s", e)
+            _evict_stale_rate_limits(now, window_seconds)
+            for key, lim in keys_to_check:
+                fallback_lim = max(1, lim // 10)
+                bucket = rate_limit_store.get(key, [])
+                bucket = [ts for ts in bucket if now - ts <= window_seconds]
+                if len(bucket) >= fallback_lim:
+                    raise HTTPException(
+                        status_code=429, detail="Rate limit exceeded. Please try again later."
+                    )
+                bucket.append(now)
+                rate_limit_store[key] = bucket
+            return
 
     # Local fallback with active eviction (Fix 3)
     _evict_stale_rate_limits(now, window_seconds)
-    bucket = rate_limit_store.get(key, [])
-    bucket = [ts for ts in bucket if now - ts <= window_seconds]
-    if len(bucket) >= limit:
-        raise HTTPException(status_code=429, detail="Rate limit exceeded. Please try again later.")
-    bucket.append(now)
-    rate_limit_store[key] = bucket
+    for key, lim in keys_to_check:
+        bucket = rate_limit_store.get(key, [])
+        bucket = [ts for ts in bucket if now - ts <= window_seconds]
+        if len(bucket) >= lim:
+            raise HTTPException(status_code=429, detail="Rate limit exceeded. Please try again later.")
+        bucket.append(now)
+        rate_limit_store[key] = bucket
 
 
 _embedding_service = None

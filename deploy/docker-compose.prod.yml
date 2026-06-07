@@ -1,0 +1,208 @@
+version: '3.9'
+
+services:
+  postgres-primary:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: universal_ai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-primary-data:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+    command:
+      - "postgres"
+      - "-c"
+      - "max_connections=400"
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "archive_command=test ! -f /mnt/backup/%f && cp %p /mnt/backup/%f"
+    networks:
+      - universal-ai
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  postgres-replica:
+    image: postgres:15-alpine
+    environment:
+      PGUSER: postgres
+      POSTGRES_INITDB_ARGS: "-c wal_level=replica"
+    volumes:
+      - postgres-replica-data:/var/lib/postgresql/data
+    command:
+      - "bash"
+      - "-c"
+      - |
+        set -e
+        apt-get update
+        apt-get install -y openssh-client
+        pg_basebackup -h postgres-primary -D /var/lib/postgresql/data -U postgres -v -P -W
+        echo "standby_mode = 'on'" >> /var/lib/postgresql/data/recovery.conf
+        echo "primary_conninfo = 'host=postgres-primary port=5432 user=postgres password=${POSTGRES_PASSWORD}'" >> /var/lib/postgresql/data/recovery.conf
+        postgres
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      - universal-ai
+
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-postgres}@postgres-primary:5432/universal_ai
+      PGBOUNCER_POOL_MODE: transaction
+      PGBOUNCER_MAX_CLIENT_CONN: "1000"
+      PGBOUNCER_DEFAULT_POOL_SIZE: "25"
+    ports:
+      - "6432:6432"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    networks:
+      - universal-ai
+    healthcheck:
+      test: ["CMD", "psql", "-U", "postgres", "-h", "localhost", "-p", "6432", "-c", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "1gb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
+    networks:
+      - universal-ai
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres-primary:5432/universal_ai
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: INFO
+      WORKERS: 4
+      WORKER_CLASS: uvicorn.workers.UvicornWorker
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "8000:8000"
+      - "9090:9090"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - universal-ai
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+  billing-worker:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres-primary:5432/universal_ai
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: INFO
+      PYTHONUNBUFFERED: "1"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - universal-ai
+    command: python -m workers.billing_workers
+
+  websocket-gateway:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      LOG_LEVEL: INFO
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "8001:8001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - universal-ai
+    command: python -m services.websocket_gateway
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./prometheus-prod.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+    networks:
+      - universal-ai
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+    networks:
+      - universal-ai
+
+volumes:
+  postgres-primary-data:
+    driver: local
+  postgres-replica-data:
+    driver: local
+  redis-data:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+
+networks:
+  universal-ai:
+    driver: bridge

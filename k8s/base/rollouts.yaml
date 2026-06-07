@@ -1,0 +1,150 @@
+---
+# Argo Rollouts Custom Resource for Canary & Blue-Green Deployments
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: api-service
+  namespace: ai-saas
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: api-service
+  template:
+    metadata:
+      labels:
+        app: api-service
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      serviceAccountName: api-service
+      # Pod Anti-Affinity to ensure high availability across Availability Zones
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: api-service
+                topologyKey: topology.kubernetes.io/zone
+            - weight: 50
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: api-service
+                topologyKey: kubernetes.io/hostname
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: api-service
+          image: ghcr.io/your-org/api-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+            - name: ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: ai-saas-config
+                  key: environment
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2000m"
+              memory: "1024Mi"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 5
+  # ── Deployment Strategy: Canary with automated analysis ─────────────────
+  strategy:
+    canary:
+      # Istio integration for fine-grained traffic shifting
+      trafficRouting:
+        istio:
+          virtualService:
+            name: api-service-vs
+            routes:
+              - primary
+          destinationRule:
+            name: api-service-dr
+            canarySubsetName: canary
+            stableSubsetName: stable
+      steps:
+        - setWeight: 5
+        - pause: {duration: 1m}
+        - setWeight: 20
+        - pause: {duration: 5m}
+        # Automated Prometheus Analysis for latency / errors
+        - analysis:
+            templates:
+              - templateName: success-rate
+            args:
+              - name: service-name
+                value: api-service
+        - setWeight: 50
+        - pause: {duration: 10m}
+        - setWeight: 100
+---
+# Worker Service using standard Deployment (Rolling Updates)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker-service
+  namespace: ai-saas
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 25%
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: worker-service
+  template:
+    metadata:
+      labels:
+        app: worker-service
+    spec:
+      serviceAccountName: worker-service
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: worker-service
+                topologyKey: topology.kubernetes.io/zone
+      containers:
+        - name: worker-service
+          image: ghcr.io/your-org/worker-service:latest
+          resources:
+            requests:
+              cpu: "1000m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"

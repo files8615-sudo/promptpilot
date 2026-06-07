@@ -1,0 +1,196 @@
+# ────────────────────────────────────────────────────────────────
+# Semgrep Custom Rules — Prompt Intelligence Platform
+# Targets domain-specific security anti-patterns not caught by
+# the public ruleset (p/owasp-top-ten, p/python, p/secrets).
+# ────────────────────────────────────────────────────────────────
+rules:
+
+  # ── 1. Detect hardcoded JWT secrets ────────────────────────────
+  - id: hardcoded-jwt-secret
+    patterns:
+      - pattern: |
+          JWT_SECRET = "..."
+      - pattern: |
+          jwt.encode(..., "...", ...)
+      - pattern: |
+          jwt.decode(..., "...", ...)
+    message: >
+      Hardcoded JWT secret detected. Use Vault KV or environment variable.
+      Hardcoded secrets are committed to git history permanently.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-798"
+      owasp: "A07:2021 – Identification and Authentication Failures"
+      category: security
+
+  # ── 2. Float used for monetary values ──────────────────────────
+  - id: float-for-currency
+    patterns:
+      - pattern: |
+          $X: float
+      - metavariable-regex:
+          metavariable: $X
+          regex: '.*(cost|price|amount|usd|billing|charge|fee|credit).*'
+    message: >
+      Float used for a monetary field ($X). Use Decimal or Numeric(18,8).
+      Float arithmetic causes cumulative rounding errors in billing systems.
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-681"
+      category: correctness
+
+  # ── 3. SELECT FOR UPDATE missing in quota mutations ─────────────
+  - id: quota-mutation-without-lock
+    pattern: |
+      $SESSION.query($MODEL).filter(...).first()
+    message: >
+      Quota or billing record fetched without SELECT FOR UPDATE.
+      Concurrent requests may read stale quota values and over-spend.
+      Use .with_for_update() before mutating quota fields.
+    languages: [python]
+    severity: WARNING
+    paths:
+      include:
+        - services/billing*.py
+        - routers/prompts/*.py
+        - governance_service.py
+    metadata:
+      cwe: "CWE-362"
+      owasp: "A04:2021 – Insecure Design"
+      category: security
+
+  # ── 4. Raw SQL string interpolation (SQL injection) ────────────
+  - id: raw-sql-fstring
+    patterns:
+      - pattern: |
+          $CONN.execute(f"...{$VAR}...")
+      - pattern: |
+          $CONN.execute("..." + $VAR + "...")
+      - pattern: |
+          text(f"...{$VAR}...")
+    message: >
+      SQL query constructed with string interpolation ($VAR). Use
+      parameterised queries: session.execute(text("..."), {"key": val})
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-89"
+      owasp: "A03:2021 – Injection"
+      category: security
+
+  # ── 5. Unvalidated tenant header ───────────────────────────────
+  - id: trust-tenant-header
+    patterns:
+      - pattern: |
+          request.headers.get("X-Tenant-ID")
+      - pattern: |
+          request.headers["X-Tenant-ID"]
+    message: >
+      Raw X-Tenant-ID header consumed directly. Tenant identity must be
+      derived from a cryptographically verified JWT claim or API key map,
+      never from a client-supplied header.
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-345"
+      owasp: "A01:2021 – Broken Access Control"
+      category: security
+
+  # ── 6. Missing auth dependency on a router endpoint ────────────
+  - id: unprotected-router-endpoint
+    patterns:
+      - pattern: |
+          @$ROUTER.post(...)
+          async def $FUNC($REQ: Request):
+              ...
+      - pattern: |
+          @$ROUTER.get(...)
+          async def $FUNC($REQ: Request):
+              ...
+    message: >
+      Router endpoint $FUNC has no auth dependency injection.
+      Add Depends(verify_token) or Depends(get_current_user) to
+      ensure unauthenticated callers are rejected.
+    languages: [python]
+    severity: WARNING
+    paths:
+      include:
+        - routers/
+    metadata:
+      cwe: "CWE-306"
+      owasp: "A01:2021 – Broken Access Control"
+      category: security
+
+  # ── 7. Logging sensitive fields ─────────────────────────────────
+  - id: log-sensitive-field
+    patterns:
+      - pattern: |
+          logger.$METHOD(..., $KEY, ...)
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '.*(password|secret|token|api_key|apikey|credential|bearer).*'
+    message: >
+      Potential sensitive field ($KEY) logged. Ensure this value is
+      redacted or not actually sensitive before logging.
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-532"
+      category: security
+
+  # ── 8. Mutable default arguments in function definitions ────────
+  - id: audit-log-delete-allowed
+    pattern: |
+      op.drop_table("billing_audit_logs", ...)
+    message: >
+      Alembic migration drops the billing_audit_logs table.
+      The immutable ledger must never be dropped. Remove this statement.
+    languages: [python]
+    severity: ERROR
+    paths:
+      include:
+        - alembic/
+    metadata:
+      cwe: "CWE-284"
+      category: security
+
+  # ── 9. Direct innerHTML/dangerouslySetInnerHTML without Trusted Types ──
+  - id: dangerously-set-inner-html
+    patterns:
+      - pattern-either:
+          - pattern: |
+              dangerouslySetInnerHTML={...}
+          - pattern: |
+              $EL.innerHTML = $VAL
+      - pattern-not:
+          - pattern: |
+              dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}}
+          - pattern: |
+              dangerouslySetInnerHTML={{__html: trustedTypes.createPolicy(...)}}
+    message: >
+      Direct DOM insertion detected without Trusted Types or DOMPurify.
+      This can lead to DOM-Based Cross-Site Scripting (XSS). Use trustedTypes
+      or call DOMPurify.sanitize().
+    languages: [javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 – Injection"
+      category: security
+
+  # ── 10. Direct SQL Execution Bypassing ORM RLS ──────────────────
+  - id: raw-sql-execution-rls-bypass
+    pattern: |
+      $DB.execute(text(...))
+    message: >
+      Raw SQL execution via text() detected. Direct raw SQL bypasses the ORM's
+      built-in Row-Level Security (RLS) policies. Enforce tenancy boundaries by
+      using ORM models and TenancyGuard context, or explicitly justify raw execution.
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: "CWE-284"
+      owasp: "A01:2021 – Broken Access Control"
+      category: security

@@ -1,0 +1,281 @@
+---
+# OPA Gatekeeper Constraint Templates
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequirenonroot
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireNonRoot
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            exemptImages:
+              type: array
+              items: {type: string}
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequirenonroot
+        import future.keywords.contains
+        import future.keywords.if
+        import future.keywords.in
+
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not exempt(c)
+          not c.securityContext.runAsNonRoot == true
+          msg := sprintf("Container '%v' must set runAsNonRoot=true", [c.name])
+        }
+        violation contains msg if {
+          some c in input.review.object.spec.initContainers
+          not exempt(c)
+          not c.securityContext.runAsNonRoot == true
+          msg := sprintf("InitContainer '%v' must set runAsNonRoot=true", [c.name])
+        }
+        exempt(c) if {
+          some e in input.parameters.exemptImages
+          glob.match(e, [], c.image)
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequireNonRoot
+metadata:
+  name: require-nonroot-all
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system"]
+  parameters:
+    exemptImages: ["gcr.io/distroless/*"]
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8snoprivilegeescalation
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sNoPrivilegeEscalation
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8snoprivilegeescalation
+        import future.keywords.contains
+        import future.keywords.if
+        import future.keywords.in
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not c.securityContext.allowPrivilegeEscalation == false
+          msg := sprintf("Container '%v' must set allowPrivilegeEscalation=false", [c.name])
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sNoPrivilegeEscalation
+metadata:
+  name: no-privilege-escalation
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system"]
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequirelimits
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireLimits
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequirelimits
+        import future.keywords.contains
+        import future.keywords.if
+        import future.keywords.in
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not c.resources.limits.cpu
+          msg := sprintf("Container '%v' missing cpu limit", [c.name])
+        }
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not c.resources.limits.memory
+          msg := sprintf("Container '%v' missing memory limit", [c.name])
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequireLimits
+metadata:
+  name: require-limits
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system","spire"]
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sreadonlyfilesystem
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sReadOnlyFilesystem
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sreadonlyfilesystem
+        import future.keywords.contains
+        import future.keywords.if
+        import future.keywords.in
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not c.securityContext.readOnlyRootFilesystem == true
+          msg := sprintf("Container '%v' must set readOnlyRootFilesystem=true", [c.name])
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sReadOnlyFilesystem
+metadata:
+  name: readonly-filesystem
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system"]
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sapprovedregistries
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sApprovedRegistries
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            registries:
+              type: array
+              items: {type: string}
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sapprovedregistries
+        import future.keywords.contains
+        import future.keywords.if
+        import future.keywords.in
+        violation contains msg if {
+          some c in input.review.object.spec.containers
+          not approved(c.image)
+          msg := sprintf("Container '%v' uses unapproved registry: %v", [c.name, c.image])
+        }
+        approved(image) if {
+          some r in input.parameters.registries
+          startswith(image, r)
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sApprovedRegistries
+metadata:
+  name: approved-registries
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system","spire"]
+  parameters:
+    registries:
+      - "ghcr.io/your-org/"
+      - "gcr.io/distroless/"
+      - "ghcr.io/spiffe/"
+      - "registry.k8s.io/"
+      - "quay.io/prometheus/"
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8srequireseccomp
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sRequireSeccomp
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8srequireseccomp
+        import future.keywords.contains
+        import future.keywords.if
+        violation contains msg if {
+          profile := input.review.object.spec.securityContext.seccompProfile.type
+          not profile in ["RuntimeDefault","Localhost"]
+          msg := "Pod must use seccompProfile RuntimeDefault or Localhost"
+        }
+        violation contains msg if {
+          not input.review.object.spec.securityContext.seccompProfile
+          msg := "Pod must define seccompProfile"
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sRequireSeccomp
+metadata:
+  name: require-seccomp
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system","kube-public","gatekeeper-system"]
+---
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8snohostnamespace
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sNoHostNamespace
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8snohostnamespace
+        import future.keywords.contains
+        import future.keywords.if
+        violation contains msg if {
+          input.review.object.spec.hostNetwork == true
+          msg := "hostNetwork not allowed"
+        }
+        violation contains msg if {
+          input.review.object.spec.hostIPC == true
+          msg := "hostIPC not allowed"
+        }
+---
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sNoHostNamespace
+metadata:
+  name: no-host-namespace
+spec:
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: ["Pod"]
+    excludedNamespaces: ["kube-system"]

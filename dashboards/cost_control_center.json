@@ -1,0 +1,114 @@
+{
+  "title": "Cost Control Center",
+  "uid": "cost-control-center",
+  "schemaVersion": 36,
+  "tags": ["cost", "profitability", "ai-platform"],
+  "refresh": "30s",
+  "time": { "from": "now-24h", "to": "now" },
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Gross Margin %",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "targets": [{
+        "expr": "sum(rate(ai_request_profit_usd_sum[1h])) / sum(rate(ai_request_revenue_usd_sum[1h])) * 100",
+        "legendFormat": "Margin %"
+      }],
+      "fieldConfig": { "defaults": {
+        "unit": "percent",
+        "thresholds": { "mode": "absolute", "steps": [
+          {"color": "red", "value": 0},
+          {"color": "orange", "value": 40},
+          {"color": "yellow", "value": 60},
+          {"color": "green", "value": 75}
+        ]}
+      }}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Global Burn Rate",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "targets": [{
+        "expr": "ai_global_burn_rate_usd_per_min * 60",
+        "legendFormat": "USD/hr"
+      }],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD",
+        "thresholds": { "mode": "absolute", "steps": [
+          {"color": "green", "value": 0},
+          {"color": "yellow", "value": 50},
+          {"color": "red", "value": 100}
+        ]}
+      }}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Projected Monthly Spend",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "targets": [{
+        "expr": "sum(ai_org_projected_monthly_spend_usd)",
+        "legendFormat": "Monthly"
+      }],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Cost Anomalies (1h)",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "targets": [{
+        "expr": "sum(increase(ai_cost_anomaly_detected_total[1h]))",
+        "legendFormat": "Anomalies"
+      }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [
+        {"color": "green", "value": 0},
+        {"color": "yellow", "value": 1},
+        {"color": "red", "value": 5}
+      ]}}}
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Revenue vs Cost vs Profit (USD/hr)",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(ai_request_revenue_usd_sum[5m])) * 3600", "legendFormat": "Revenue" },
+        { "expr": "sum(rate(ai_request_cost_usd_sum[5m])) * 3600", "legendFormat": "Cost" },
+        { "expr": "sum(rate(ai_request_profit_usd_sum[5m])) * 3600", "legendFormat": "Profit" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } }
+    },
+    {
+      "id": 6, "type": "bargauge", "title": "Provider Margin % by Model",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "sum(rate(ai_request_profit_usd_sum[1h])) by (provider, model) / sum(rate(ai_request_revenue_usd_sum[1h])) by (provider, model) * 100",
+        "legendFormat": "{{provider}}/{{model}}"
+      }],
+      "fieldConfig": { "defaults": { "unit": "percent",
+        "thresholds": { "mode": "absolute", "steps": [
+          {"color": "red", "value": 0},
+          {"color": "orange", "value": 40},
+          {"color": "green", "value": 70}
+        ]}
+      }}
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Cache Hit Rate & Savings",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "sum(rate(ai_cache_hit_savings_usd_total[5m])) * 3600", "legendFormat": "Savings USD/hr" },
+        { "expr": "sum(rate(ai_cache_requests_total{result='hit'}[5m])) / sum(rate(ai_cache_requests_total[5m])) * 100", "legendFormat": "Hit Rate %" }
+      ]
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Routing Downgrades/min",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "sum(rate(ai_routing_downgrade_total[5m])) * 60 by (from_model, to_model)",
+        "legendFormat": "{{from_model}}→{{to_model}}"
+      }]
+    },
+    {
+      "id": 9, "type": "table", "title": "Top Orgs by Profitability (24h)",
+      "gridPos": { "x": 0, "y": 20, "w": 24, "h": 8 },
+      "targets": [{
+        "expr": "sort_desc(sum(rate(ai_request_profit_usd_sum[24h])) by (org_id))",
+        "legendFormat": "{{org_id}}",
+        "instant": true
+      }]
+    }
+  ]
+}

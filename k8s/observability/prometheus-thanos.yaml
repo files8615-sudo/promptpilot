@@ -1,0 +1,296 @@
+# Thanos — Global Prometheus Federation
+# Enables cross-region metric aggregation, long-term storage, and deduplication.
+# Architecture: Prometheus (each region) + Thanos Sidecar → Thanos Query (global)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-query
+  namespace: monitoring
+  labels:
+    app: thanos-query
+    component: global-metrics-federation
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: thanos-query
+  template:
+    metadata:
+      labels:
+        app: thanos-query
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "10902"
+    spec:
+      containers:
+        - name: thanos-query
+          image: quay.io/thanos/thanos:v0.35.0
+          args:
+            - query
+            - --http-address=0.0.0.0:10902
+            - --grpc-address=0.0.0.0:10901
+            # Deduplicate metrics from HA Prometheus pairs
+            - --query.replica-label=prometheus_replica
+            - --query.replica-label=region
+            # Connect to Thanos Sidecars in each region
+            - --endpoint=thanos-sidecar-us-east.monitoring.svc.cluster.local:10901
+            - --endpoint=thanos-sidecar-eu-west.monitoring.svc.cluster.local:10901
+            - --endpoint=thanos-sidecar-ap-east.monitoring.svc.cluster.local:10901
+            # Connect to Thanos Store for long-term data
+            - --store=thanos-store.monitoring.svc.cluster.local:10901
+            - --store.sd-interval=5m
+            # Auto-downsampling for older data
+            - --query.auto-downsampling
+            - --query.partial-response
+          ports:
+            - name: http
+              containerPort: 10902
+            - name: grpc
+              containerPort: 10901
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 10902
+            initialDelaySeconds: 10
+            periodSeconds: 5
+---
+# Thanos Sidecar — runs alongside regional Prometheus
+# Uploads completed TSDB blocks to S3 for long-term storage
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus-with-thanos
+  namespace: monitoring
+spec:
+  replicas: 2  # HA pair
+  selector:
+    matchLabels:
+      app: prometheus
+  serviceName: prometheus-headless
+  template:
+    metadata:
+      labels:
+        app: prometheus
+        thanos-store-api: "true"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+    spec:
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v2.50.0
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=3d        # Short local retention
+            - --storage.tsdb.min-block-duration=2h    # Thanos requirement
+            - --storage.tsdb.max-block-duration=2h    # Thanos requirement
+            - --web.enable-lifecycle
+            - --web.enable-admin-api
+            - --web.console.libraries=/usr/share/prometheus/console_libraries
+          ports:
+            - name: http
+              containerPort: 9090
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus
+            - name: prometheus-data
+              mountPath: /prometheus
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 8Gi
+
+        - name: thanos-sidecar
+          image: quay.io/thanos/thanos:v0.35.0
+          args:
+            - sidecar
+            - --prometheus.url=http://localhost:9090
+            - --tsdb.path=/prometheus
+            - --grpc-address=0.0.0.0:10901
+            - --http-address=0.0.0.0:10902
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+          ports:
+            - name: grpc
+              containerPort: 10901
+            - name: http
+              containerPort: 10902
+          volumeMounts:
+            - name: prometheus-data
+              mountPath: /prometheus
+            - name: thanos-objstore-config
+              mountPath: /etc/thanos
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+      volumes:
+        - name: config
+          configMap:
+            name: prometheus-config
+        - name: thanos-objstore-config
+          secret:
+            secretName: thanos-objstore-secret
+  volumeClaimTemplates:
+    - metadata:
+        name: prometheus-data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: fast-ssd
+        resources:
+          requests:
+            storage: 100Gi
+---
+# Thanos Store — serves long-term metrics from S3
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-store
+  namespace: monitoring
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: thanos-store
+  serviceName: thanos-store
+  template:
+    metadata:
+      labels:
+        app: thanos-store
+    spec:
+      containers:
+        - name: thanos-store
+          image: quay.io/thanos/thanos:v0.35.0
+          args:
+            - store
+            - --grpc-address=0.0.0.0:10901
+            - --http-address=0.0.0.0:10902
+            - --data-dir=/thanos/store
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+            - --chunk-pool-size=4GB
+            - --store.grpc.series-max-concurrency=30
+          ports:
+            - containerPort: 10901
+              name: grpc
+            - containerPort: 10902
+              name: http
+          volumeMounts:
+            - name: thanos-store-data
+              mountPath: /thanos/store
+            - name: thanos-objstore-config
+              mountPath: /etc/thanos
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 2000m
+              memory: 8Gi
+      volumes:
+        - name: thanos-objstore-config
+          secret:
+            secretName: thanos-objstore-secret
+  volumeClaimTemplates:
+    - metadata:
+        name: thanos-store-data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: fast-ssd
+        resources:
+          requests:
+            storage: 200Gi
+---
+# Thanos Compactor — downsamples and compacts old blocks
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-compactor
+  namespace: monitoring
+spec:
+  replicas: 1  # MUST be singleton — only one compactor per bucket
+  selector:
+    matchLabels:
+      app: thanos-compactor
+  template:
+    metadata:
+      labels:
+        app: thanos-compactor
+    spec:
+      containers:
+        - name: thanos-compactor
+          image: quay.io/thanos/thanos:v0.35.0
+          args:
+            - compact
+            - --wait
+            - --http-address=0.0.0.0:10902
+            - --objstore.config-file=/etc/thanos/objstore.yaml
+            - --retention.resolution-raw=30d
+            - --retention.resolution-5m=90d
+            - --retention.resolution-1h=365d
+            - --compact.concurrency=4
+          ports:
+            - containerPort: 10902
+              name: http
+          volumeMounts:
+            - name: thanos-objstore-config
+              mountPath: /etc/thanos
+          resources:
+            requests:
+              cpu: 200m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 2Gi
+      volumes:
+        - name: thanos-objstore-config
+          secret:
+            secretName: thanos-objstore-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-query
+  namespace: monitoring
+spec:
+  selector:
+    app: thanos-query
+  ports:
+    - name: http
+      port: 10902
+    - name: grpc
+      port: 10901
+---
+# Secret template (fill in with actual values via Vault/SOPS)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: thanos-objstore-secret
+  namespace: monitoring
+  annotations:
+    vault.hashicorp.com/role: thanos-s3-role
+stringData:
+  objstore.yaml: |
+    type: S3
+    config:
+      bucket: ${THANOS_S3_BUCKET}
+      endpoint: s3.amazonaws.com
+      region: ${AWS_REGION}
+      access_key: ${AWS_ACCESS_KEY_ID}
+      secret_key: ${AWS_SECRET_ACCESS_KEY}
+      insecure: false
+      sse_config:
+        type: SSE-S3

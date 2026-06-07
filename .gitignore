@@ -1,0 +1,109 @@
+# ===================================================
+# SECURITY — NEVER COMMIT SECRETS
+# ===================================================
+# Core env files — ALL variants excluded; only .env.example is tracked
+.env
+.env.*
+!.env.example
+*.env
+
+# Docker/production env files — NEVER commit real credentials
+.env.docker
+.env.production
+
+# Explicit extras to be bulletproof:
+.env.local
+.env.staging
+
+# SQLite / app databases — may contain PII or billing data
+*.db
+*.db-wal
+*.db-shm
+
+# Bedrock / AWS credentials
+*.csv
+bedrock-long-term-api-key*
+
+# ===================================================
+# Python
+# ===================================================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Testing
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+nosetests.xml
+
+# ===================================================
+# Node / Frontend
+# ===================================================
+node_modules/
+.pnp
+.pnp.js
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.next/
+out/
+dist/
+
+# ===================================================
+# Editors / OS
+# ===================================================
+.idea/
+.vscode/settings.json
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# ===================================================
+# Logs
+# ===================================================
+*.log
+logs/
+api.log
+
+# ===================================================
+# Artifacts
+# ===================================================
+loadtest/results/
+qa_suite/results/
+*.summary.json
+
+# RSA private key (NEVER commit)
+keys/
+
+# Audit logs and checksums — may contain sensitive operational data
+noc_audit.log
+*.sha256
+# F-16: .attestations.log contains full user prompt bodies in plaintext — never commit
+.attestations.log

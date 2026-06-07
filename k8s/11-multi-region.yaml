@@ -1,0 +1,297 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: multi-region-config
+  namespace: universal-ai
+data:
+  regions.json: |
+    {
+      "primary": {
+        "region": "us-east-1",
+        "k8s_context": "universal-ai-us-east-1",
+        "postgres_endpoint": "postgres-us-east-1.example.com:5432",
+        "redis_endpoint": "redis-us-east-1.example.com:6379",
+        "is_primary": true
+      },
+      "secondary": {
+        "region": "us-west-2",
+        "k8s_context": "universal-ai-us-west-2",
+        "postgres_endpoint": "postgres-us-west-2.example.com:5432",
+        "redis_endpoint": "redis-us-west-2.example.com:6379",
+        "is_primary": false
+      },
+      "tertiary": {
+        "region": "eu-west-1",
+        "k8s_context": "universal-ai-eu-west-1",
+        "postgres_endpoint": "postgres-eu-west-1.example.com:5432",
+        "redis_endpoint": "redis-eu-west-1.example.com:6379",
+        "is_primary": false
+      }
+    }
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-loadbalancer-config
+  namespace: universal-ai
+data:
+  dns_policy.yaml: |
+    # Global Load Balancing Configuration
+    # Route based on: geo-proximity, latency, availability
+    
+    primary_domain: api.universal-ai.com
+    
+    regional_endpoints:
+      us-east-1: api-us-east-1.universal-ai.com
+      us-west-2: api-us-west-2.universal-ai.com
+      eu-west-1: api-eu-west-1.universal-ai.com
+    
+    failover_strategy: "active-active"
+    
+    health_check:
+      interval: 30s
+      timeout: 5s
+      failure_threshold: 3
+      
+    routing_policy: "geo-proximity"  # or latency, weighted, etc
+    
+    ttl: 60
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: global-api-ingress
+  namespace: universal-ai
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/load-balance: "least_conn"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - api.universal-ai.com
+    secretName: api-global-tls
+  rules:
+  - host: api.universal-ai.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: api-global-router
+            port:
+              number: 8000
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-global-router
+  namespace: universal-ai
+  annotations:
+    # Cloud provider specific annotations for cross-region routing
+    cloud.google.com/load-balancer-type: "Global"
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+spec:
+  type: LoadBalancer
+  sessionAffinity: "ClientIP"
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 3600
+  selector:
+    app: api
+  ports:
+  - port: 80
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  - port: 443
+    targetPort: 8000
+    protocol: TCP
+    name: https
+
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cross-region-health-check
+  namespace: universal-ai
+spec:
+  schedule: "*/5 * * * *"  # Every 5 minutes
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: multi-region-manager
+          containers:
+          - name: health-checker
+            image: curlimages/curl:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              REGIONS=("us-east-1" "us-west-2" "eu-west-1")
+              for REGION in "${REGIONS[@]}"; do
+                RESPONSE=$(curl -f -s -o /dev/null -w "%{http_code}" https://api-${REGION}.universal-ai.com/health/ready)
+                if [ "$RESPONSE" == "200" ]; then
+                  echo "Region $REGION: HEALTHY"
+                else
+                  echo "Region $REGION: UNHEALTHY (HTTP $RESPONSE)"
+                  # Trigger failover if needed
+                fi
+              done
+          restartPolicy: OnFailure
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: multi-region-manager
+  namespace: universal-ai
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: multi-region-manager
+rules:
+- apiGroups: [""]
+  resources: ["services", "configmaps"]
+  verbs: ["get", "list", "watch", "update", "patch"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets"]
+  verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: multi-region-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: multi-region-manager
+subjects:
+- kind: ServiceAccount
+  name: multi-region-manager
+  namespace: universal-ai
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: multi-region-replication
+  namespace: universal-ai
+data:
+  replication_config.sql: |
+    -- Cross-region PostgreSQL replication setup
+    
+    -- On primary (us-east-1):
+    -- 1. Enable logical replication
+    ALTER SYSTEM SET wal_level = logical;
+    ALTER SYSTEM SET max_wal_senders = 10;
+    
+    -- 2. Create publication for bidirectional replication
+    CREATE PUBLICATION universal_ai_us_east_pub FOR ALL TABLES
+      WITH (publish = 'insert,update,delete');
+    
+    -- On secondary (us-west-2):
+    -- 1. Create subscription from primary
+    CREATE SUBSCRIPTION universal_ai_from_us_east 
+      CONNECTION 'host=postgres-us-east-1.example.com port=5432 user=repl password=***'
+      PUBLICATION universal_ai_us_east_pub;
+    
+    -- 2. Create its own publication for tertiary
+    CREATE PUBLICATION universal_ai_us_west_pub FOR ALL TABLES
+      WITH (publish = 'insert,update,delete');
+    
+    -- On tertiary (eu-west-1):
+    -- Create subscription from secondary
+    CREATE SUBSCRIPTION universal_ai_from_us_west 
+      CONNECTION 'host=postgres-us-west-2.example.com port=5432 user=repl password=***'
+      PUBLICATION universal_ai_us_west_pub;
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: region-failover-controller
+  namespace: universal-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: region-failover-controller
+  template:
+    metadata:
+      labels:
+        app: region-failover-controller
+    spec:
+      serviceAccountName: multi-region-manager
+      containers:
+      - name: controller
+        image: universal-ai:latest
+        command: ["python", "-m", "services.multi_region_controller"]
+        env:
+        - name: PRIMARY_REGION
+          value: "us-east-1"
+        - name: SECONDARY_REGION
+          value: "us-west-2"
+        - name: TERTIARY_REGION
+          value: "eu-west-1"
+        - name: HEALTH_CHECK_INTERVAL
+          value: "60"
+        - name: FAILOVER_THRESHOLD
+          value: "3"  # Fail after 3 consecutive failures
+        volumeMounts:
+        - name: config
+          mountPath: /etc/multi-region
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+      volumes:
+      - name: config
+        configMap:
+          name: multi-region-config
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-sentinel-config
+  namespace: universal-ai
+data:
+  sentinel.conf: |
+    # Redis Sentinel for cross-region failover
+    
+    # Sentinel port
+    port 26379
+    
+    # Master monitoring
+    sentinel monitor universal-ai-primary 10.0.1.10 6379 2
+    
+    # Failover timeout (milliseconds)
+    sentinel down-after-milliseconds universal-ai-primary 5000
+    
+    # Parallel syncs during failover
+    sentinel parallel-syncs universal-ai-primary 1
+    
+    # Failover timeout
+    sentinel failover-timeout universal-ai-primary 10000
+    
+    # Notification scripts
+    sentinel notification-script universal-ai-primary /etc/redis/notify.sh
+    sentinel client-reconfig-script universal-ai-primary /etc/redis/reconfig.sh
+    
+    # Bind to all interfaces for cross-region
+    bind 0.0.0.0
+    
+    # Protection against accidental deletion
+    protected-mode no

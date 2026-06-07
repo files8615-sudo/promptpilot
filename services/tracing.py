@@ -23,9 +23,10 @@ def setup_distributed_tracing(app):
         # otlp_exporter = OTLPSpanExporter(endpoint=os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://jaeger:4317"))
         # processor = BatchSpanProcessor(otlp_exporter)
         
-        processor = BatchSpanProcessor(ConsoleSpanExporter())
-        provider.add_span_processor(processor)
-        trace.set_tracer_provider(provider)
+        if os.getenv("TESTING") != "1":
+            processor = BatchSpanProcessor(ConsoleSpanExporter())
+            provider.add_span_processor(processor)
+            trace.set_tracer_provider(provider)
 
         # Instrument core layers
         FastAPIInstrumentor.instrument_app(app)

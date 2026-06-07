@@ -1,0 +1,211 @@
+# Prometheus Alert Rules — All Operational Priorities
+# Deploy via: kubectl apply -f alert_rules.yaml (or Grafana managed alerts)
+
+groups:
+
+  # ── Priority 1: Cost Intelligence ────────────────────────────────────────────
+  - name: cost_intelligence
+    interval: 1m
+    rules:
+
+      - alert: GrossMarginCritical
+        expr: |
+          (
+            sum(rate(ai_request_profit_usd_sum[1h]))
+            / sum(rate(ai_request_revenue_usd_sum[1h]))
+          ) * 100 < 40
+        for: 5m
+        labels:
+          severity: critical
+          team: finance
+        annotations:
+          summary: "Gross margin below 40% (current={{ $value | printf \"%.1f\" }}%)"
+          runbook: "https://wiki/runbooks/cost-margin-critical"
+
+      - alert: GrossMarginWarning
+        expr: |
+          (
+            sum(rate(ai_request_profit_usd_sum[1h]))
+            / sum(rate(ai_request_revenue_usd_sum[1h]))
+          ) * 100 < 60
+        for: 15m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "Gross margin below 60%"
+
+      - alert: BurnRateHigh
+        expr: ai_global_burn_rate_usd_per_min * 60 > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "Platform burn rate ${{ $value | printf \"%.2f\" }}/hr exceeds $100/hr"
+
+      - alert: CostAnomalyDetected
+        expr: increase(ai_cost_anomaly_detected_total{severity="critical"}[5m]) > 0
+        labels:
+          severity: critical
+          team: finance
+        annotations:
+          summary: "Cost anomaly detected for org {{ $labels.org_id }}"
+
+      - alert: OrgBurnRateProjectedOverage
+        expr: ai_org_projected_monthly_spend_usd > 10000
+        for: 10m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "Org {{ $labels.org_id }} projected monthly spend ${{ $value | printf \"%.0f\" }}"
+
+  # ── Priority 3: Financial Monitoring ─────────────────────────────────────────
+  - name: financial_monitoring
+    interval: 5m
+    rules:
+
+      - alert: ReconciliationDriftHigh
+        expr: |
+          (
+            SELECT drift_usd FROM financial_reports
+            WHERE report_type='reconciliation_drift' ORDER BY report_date DESC LIMIT 1
+          ) > 1.0
+        for: 0m
+        labels:
+          severity: critical
+          team: finance
+        annotations:
+          summary: "Reconciliation drift > $1.00"
+          runbook: "https://wiki/runbooks/reconciliation-drift"
+
+      - alert: DailyReportMissing
+        expr: |
+          absent(financial_reports_generated_timestamp) > 86400
+        for: 30m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "Daily financial report has not been generated"
+
+  # ── Priority 4: Provider Benchmarking ─────────────────────────────────────────
+  - name: provider_benchmarking
+    interval: 1m
+    rules:
+
+      - alert: ProviderP95LatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_request_cost_usd_bucket[5m])) by (provider, model, le)
+          ) > 3
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Provider {{ $labels.provider }}/{{ $labels.model }} P95 latency high"
+
+      - alert: ProviderSuccessRateLow
+        expr: |
+          sum(rate(ai_provider_cost_usd_total[5m])) by (provider) > 0
+          and
+          sum(rate(ai_routing_downgrade_total[5m])) by (provider) > 5
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "High routing downgrades from {{ $labels.provider }}"
+
+  # ── Priority 5: SLO Management ───────────────────────────────────────────────
+  - name: slo_management
+    interval: 1m
+    rules:
+
+      - alert: SLOBurnRateCritical1h
+        expr: |
+          (
+            1 - (
+              sum(rate(ai_request_revenue_usd_sum[1h]))
+              / sum(rate(ai_request_revenue_usd_count[1h]))
+            )
+          ) / 0.0001 > 14.4
+        for: 2m
+        labels:
+          severity: critical
+          team: sre
+          slo: inference_availability
+        annotations:
+          summary: "SLO burn rate {{ $value | printf \"%.1f\" }}x in 1h window"
+          runbook: "https://wiki/runbooks/slo-burn-rate"
+
+      - alert: SLOBurnRateWarning6h
+        expr: |
+          (
+            1 - (
+              sum(rate(ai_request_revenue_usd_sum[6h]))
+              / sum(rate(ai_request_revenue_usd_count[6h]))
+            )
+          ) / 0.0001 > 6.0
+        for: 5m
+        labels:
+          severity: warning
+          team: sre
+        annotations:
+          summary: "SLO burn rate {{ $value | printf \"%.1f\" }}x in 6h window"
+
+      - alert: WalletBalanceNegative
+        expr: |
+          sum(ai_global_burn_rate_usd_per_min) > 0
+          unless sum(ai_org_projected_monthly_spend_usd) > 0
+        for: 1m
+        labels:
+          severity: critical
+          team: billing
+        annotations:
+          summary: "Potential wallet balance integrity issue"
+
+      - alert: WebSocketLatencyHigh
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(ws_message_latency_ms_bucket[5m])) by (le)
+          ) > 500
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "WebSocket P99 latency {{ $value | printf \"%.0f\" }}ms > 500ms SLO"
+
+      - alert: QueueDepthCritical
+        expr: billing_event_bus_pending_messages > 10000
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Billing event bus queue depth {{ $value }} messages"
+
+  # ── Priority 6: Game-Day / Chaos ──────────────────────────────────────────────
+  - name: chaos_gameday
+    interval: 1m
+    rules:
+
+      - alert: CircuitBreakerOpen
+        expr: circuit_breaker_state == 2
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Circuit breaker open for {{ $labels.provider }}"
+
+      - alert: FailoverActivated
+        expr: increase(ai_routing_downgrade_total[5m]) > 10
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High failover rate: {{ $value }} downgrades in 5m"

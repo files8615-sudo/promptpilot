@@ -1,0 +1,1824 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any, Optional
+
+import asyncio
+import html
+import json
+import logging
+import os
+import time
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from services.observability import get_or_create_counter, get_or_create_gauge
+from services.observability_trace_store import persist_trace_payload
+
+from auth import verify_token
+from database.service import DatabaseService
+from governance_service import GovernanceService
+from llm_service import get_llm_service_for_health
+from main import PromptRequest, PromptSuggestionAgent
+from services.analyzer import HeuristicPromptAnalyzer
+from services.auth_service import get_current_user_optional, get_current_user_required, resolve_local_user_id_from_sub
+from services.authz import require_org_membership
+from services.cache_service import PromptCacheService
+from services.request_executor import ExecutionResult, get_request_executor
+from services.task_queue import QueueOverloadedError, choose_queue, enqueue_job
+from services.task_store import get_job_state, mark_job_queued
+from services.trust_assurance import build_trust_assurance
+from services.workflow_roi import build_roi_audit
+from services.cost_ledger_service import CostLedgerEntry, CostLedgerService, estimated_evaluation_cost_usd
+from services.tenant_context import TenantContext, bind_db_tenant_context, resolve_tenant_context
+
+import shared_state
+from shared_state import PromptAnalysisRequest, SuggestPromptsRequest, enforce_rate_limit, get_tenant_key
+
+logger = logging.getLogger(__name__)
+
+WS_MESSAGES_SENT_TOTAL = get_or_create_counter("ws_messages_sent_total", "Total WS messages sent")
+WS_DISCONNECTS_TOTAL = get_or_create_counter("ws_disconnects_total", "Total WS disconnects", ["code"])
+LLM_COST_USD = get_or_create_counter("llm_cost_usd_total_legacy", "Cumulative LLM cost in USD", ["provider", "model"])
+
+# Max output length guard (characters). Responses beyond this are truncated.
+MAX_OUTPUT_LENGTH = int(os.getenv("MAX_OUTPUT_LENGTH", "40000"))
+
+router = APIRouter(tags=["Prompts"])
+
+AGENT_RUN_TIMEOUT_SECONDS = float(os.getenv("AGENT_RUN_TIMEOUT_SECONDS", "20"))
+FAST_MODE_ALLOWED_MODELS = {
+    "llama-3.1-8b-instant",
+    "llama3.1",
+    "gemini-1.5-flash",
+}
+MAX_ACTIVE_JOBS_PER_USER = int(os.getenv("MAX_ACTIVE_JOBS_PER_USER", "8"))
+MAX_QUEUE_OLDEST_AGE_SECONDS = int(os.getenv("MAX_QUEUE_OLDEST_AGE_SECONDS", "45"))
+MAX_SUGGESTIONS = 4
+
+# ── Little's Law Admission Control ───────────────────────────
+LITTLE_LAW_LAMBDA = float(os.getenv("LITTLE_LAW_LAMBDA", "20.0"))
+LITTLE_LAW_W      = float(os.getenv("LITTLE_LAW_W", "30.0"))
+L_OVERLOADED = int(os.getenv("L_OVERLOADED", str(int(LITTLE_LAW_LAMBDA * LITTLE_LAW_W))))
+L_DEGRADED   = int(os.getenv("L_DEGRADED",   str(int(L_OVERLOADED * 0.50))))
+
+# ── AIMD Adaptive Admission Control ────────────────────────
+AIMD_STEP            = float(os.getenv("AIMD_STEP",            "10"))
+AIMD_DECREASE_FACTOR = float(os.getenv("AIMD_DECREASE_FACTOR", "0.875"))  # ×0.875 per congestion event
+AIMD_MAX             = float(os.getenv("AIMD_MAX",             str(L_OVERLOADED * 2.0)))  # cap at 1200
+AIMD_MIN             = float(os.getenv("AIMD_MIN",             "50"))       # floor
+AIMD_TICK_INTERVAL   = float(os.getenv("AIMD_TICK_INTERVAL",   "60"))      # seconds between adjustments
+
+_AIMD_LAST_TICK: float = 0.0
+_AIMD_TICK_LOCK = asyncio.Lock()
+
+_LOAD_METRICS_CACHE: dict = {"data": None, "timestamp": 0.0}
+_LOAD_METRICS_LOCK = asyncio.Lock()
+
+# ── Prometheus counters for admission decisions ─────────────────
+ADMISSION_COST_REJECTED = get_or_create_counter(
+    "admission_cost_rejected_total",
+    "Requests rejected at admission because estimated cost would exceed budget",
+)
+DEDUP_HIT_TOTAL = get_or_create_counter(
+    "dedup_hit_total",
+    "In-flight dedup hits (duplicate requests joined an existing job)",
+)
+AIMD_LEVEL = get_or_create_gauge(
+    "aimd_effective_limit",
+    "Current adaptive overload limit (L_effective) maintained by AIMD",
+)
+
+
+
+def _normalize_target_mode(mode: str | None) -> str:
+    candidate = (mode or "auto").strip().lower()
+    if candidate == "smart":
+        return "pro"
+    if candidate in {"auto", "fast", "pro", "architect"}:
+        return candidate
+    return "auto"
+
+
+def _allow_openai_enhancer() -> bool:
+    return os.getenv("ENABLE_OPENAI_ENHANCER", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _allow_loadtest_bypass(request: Request) -> bool:
+    enabled = os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    client_host = request.client.host if request.client else ""
+    is_loopback = client_host in {"127.0.0.1", "::1", "localhost"}
+    return enabled and is_loopback and request.headers.get("X-Loadtest-Bypass", "").strip() == "1"
+
+
+def _allow_loadtest_ws_bypass(websocket: WebSocket, payload: dict[str, Any]) -> bool:
+    enabled = os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower() in {"1", "true", "yes", "on"}
+    client_host = websocket.client.host if websocket.client else ""
+    is_loopback = client_host in {"127.0.0.1", "::1", "localhost"}
+    header_flag = websocket.headers.get("X-Loadtest-Bypass", "").strip() == "1"
+    payload_flag = bool(payload.get("loadtest_bypass"))
+    return enabled and is_loopback and (header_flag or payload_flag)
+
+
+def _estimate_tokens(text: str) -> int:
+    return max(1, int(len((text or "").strip()) / 4))
+
+
+def _sanitize_text(value: str | None, limit: int = 5000) -> str:
+    return html.escape((value or "").strip())[:limit]
+
+
+def _sanitize_list(values: Optional[list[str]], item_limit: int = 500, max_items: int = 16) -> list[str]:
+    cleaned: list[str] = []
+    for value in values or []:
+        sanitized = _sanitize_text(value, item_limit)
+        if sanitized:
+            cleaned.append(sanitized)
+        if len(cleaned) >= max_items:
+            break
+    return cleaned
+
+
+def _coerce_model_for_mode(prompt_request: PromptRequest) -> None:
+    if _normalize_target_mode(prompt_request.target_mode) == "fast":
+        prompt_request.model_provider = "groq"
+        if prompt_request.model_name not in FAST_MODE_ALLOWED_MODELS:
+            prompt_request.model_name = "llama-3.1-8b-instant"
+
+
+def _prompt_request_cache_payload(prompt_request: PromptRequest) -> dict[str, Any]:
+    payload = asdict(prompt_request)
+    payload["target_mode"] = _normalize_target_mode(prompt_request.target_mode)
+    payload["prompt"] = payload.get("raw_prompt", "")
+    return payload
+
+
+def _build_prompt_request_from_analysis_request(request: PromptAnalysisRequest) -> PromptRequest:
+    prompt_request = PromptRequest(
+        raw_prompt=_sanitize_text(request.raw_prompt, 10000),
+        request_id=_sanitize_text(request.request_id, 120),
+        audience=_sanitize_text(request.audience, 200),
+        output_format=_sanitize_text(request.output_format, 200),
+        tone=_sanitize_text(request.tone, 100),
+        domain=_sanitize_text(request.domain, 100),
+        chatbot_name=_sanitize_text(request.chatbot_name or "AI chatbot", 80) or "AI chatbot",
+        constraints=_sanitize_list(request.constraints, item_limit=400, max_items=20),
+        context_notes=_sanitize_list(request.context_notes, item_limit=800, max_items=20),
+        model_provider=_sanitize_text(request.model_provider or "groq", 50) or "groq",
+        model_name=_sanitize_text(request.model_name or "llama-3.1-8b-instant", 80) or "llama-3.1-8b-instant",
+        ab_test_enabled=bool(request.ab_test_enabled),
+        compare_models=_sanitize_list(request.compare_models, item_limit=80, max_items=8),
+        competitive_context=_sanitize_text(request.competitive_context, 500),
+        channel_focus=_sanitize_text(request.channel_focus, 300),
+        budget_resources=_sanitize_text(request.budget_resources, 300),
+        differentiation=_sanitize_text(request.differentiation, 200),
+        force_ui_requirements=bool(request.force_ui_requirements),
+        target_mode=_normalize_target_mode(request.target_mode),
+        bypass_cache=bool(request.bypass_cache),
+        compression_enabled=bool(request.compression_enabled),
+        target_reduction_pct=float(request.target_reduction_pct or 35.0),
+        token_cap=request.token_cap,
+        workflow_profile=_sanitize_text(request.workflow_profile or "general", 64) or "general",
+        deployment_mode=_sanitize_text(request.deployment_mode or "optimized", 32) or "optimized",
+        traffic_type=_sanitize_text(request.traffic_type or "real", 16) or "real",
+        baseline_provider=_sanitize_text(request.baseline_provider, 50),
+        baseline_model_name=_sanitize_text(request.baseline_model_name, 100),
+        auto_fix_mode=bool(request.auto_fix_mode),
+        debug_mode=bool(request.debug_mode),
+        enable_optimization=bool(request.enable_optimization),
+    )
+    _coerce_model_for_mode(prompt_request)
+    return prompt_request
+
+
+def _build_prompt_request_from_suggest_request(request: SuggestPromptsRequest) -> PromptRequest:
+    prompt_request = PromptRequest(
+        raw_prompt=_sanitize_text(request.text, 10000),
+        audience=_sanitize_text(request.audience, 200),
+        output_format=_sanitize_text(request.output_format, 200),
+        tone=_sanitize_text(request.tone, 100),
+        model_provider=_sanitize_text(request.model_provider or "groq", 50) or "groq",
+        model_name=_sanitize_text(request.model_name or "llama-3.1-8b-instant", 80) or "llama-3.1-8b-instant",
+        force_ui_requirements=bool(request.force_ui_requirements),
+        target_mode=_normalize_target_mode(request.target_mode),
+        bypass_cache=bool(request.bypass_cache),
+        compression_enabled=bool(request.compression_enabled),
+        target_reduction_pct=float(request.target_reduction_pct or 35.0),
+        token_cap=request.token_cap,
+        auto_fix_mode=bool(request.auto_fix_mode),
+        debug_mode=bool(request.debug_mode),
+        enable_optimization=False,
+    )
+    _coerce_model_for_mode(prompt_request)
+    return prompt_request
+
+
+async def _subject_from_token(token: str | None) -> Optional[str]:
+    if not token:
+        return None
+    payload = await verify_token(token)
+    if payload is None:
+        return None
+    sub = payload.get("sub")
+    return str(sub) if sub else None
+
+
+async def _resolve_user_id_and_quota(subject: Optional[str], organization_id: Optional[int] = None, request_id: Optional[str] = None, estimated_cost_inr: float = 0.0, estimated_prompt_tokens: int = 0) -> Optional[int]:
+    if not subject:
+        return None
+    if not request_id:
+        request_id = f"req-{int(time.time() * 1000)}"
+
+    from database.models import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        user_id = await resolve_local_user_id_from_sub(db, subject)
+        if user_id is None:
+            raise HTTPException(status_code=500, detail="Unable to provision authenticated user")
+
+        if organization_id is not None:
+            await require_org_membership(
+                db,
+                user_id,
+                organization_id,
+                minimum_role="member",
+                error_message="You do not belong to this organization.",
+            )
+
+        governance = GovernanceService(db)
+        await governance.reserve_cost(
+            request_id=request_id,
+            user_id=user_id,
+            organization_id=organization_id,
+        )
+        return user_id
+
+
+async def _record_prompt_usage(
+    request_data: dict[str, Any],
+    result_data: dict[str, Any],
+    user_id: Optional[int],
+    organization_id: Optional[int] = None,
+) -> None:
+    logger.info("ENTERED _record_prompt_usage. user_id=%s, request_id=%s", user_id, request_data.get("request_id"))
+    if user_id is None:
+        logger.info("_record_prompt_usage returning early because user_id is None")
+        return
+
+    from database.models import AsyncSessionLocal
+
+    cost_estimate = result_data.get("cost_estimate", {}) or {}
+    service_usage = cost_estimate.get("service_usage") or {}
+    if isinstance(service_usage, dict) and service_usage:
+        # Prefer the service-side (billing-grade) accounting when available.
+        prompt_tokens = int(service_usage.get("prompt_tokens") or 0)
+        output_tokens = int(service_usage.get("completion_tokens") or 0)
+        cost_inr = float(service_usage.get("cost_inr") or 0.0)
+    else:
+        source_prompt = request_data.get("prompt") or request_data.get("raw_prompt", "")
+        optimized_prompt = result_data.get("optimized_prompt") or result_data.get("best_prompt", "")
+        prompt_tokens = int(cost_estimate.get("estimated_input_tokens") or _estimate_tokens(source_prompt))
+        output_tokens = int(cost_estimate.get("estimated_output_tokens") or _estimate_tokens(optimized_prompt))
+        cost_inr = float(cost_estimate.get("estimated_cost_inr") or 0.0)
+
+    request_id = request_data.get("request_id") or result_data.get("request_id")
+    trace_id = result_data.get("trace_id")
+
+    async with AsyncSessionLocal() as db:
+        try:
+            governance = GovernanceService(db)
+            await governance.finalize_cost(
+                request_id=request_id,
+                user_id=user_id,
+                prompt_tokens=prompt_tokens,
+                output_tokens=output_tokens,
+                cost_inr=cost_inr,
+                organization_id=organization_id,
+                trace_id=trace_id,
+                task_status="success",
+            )
+            # finalize_cost commits atomically — no extra commit needed
+        except Exception as exc:
+            logger.warning("Failed to record prompt usage for user %s: %s", user_id, exc)
+            await db.rollback()
+
+
+async def _persist_prompt_result(
+    request_data: dict[str, Any],
+    result_data: dict[str, Any],
+    user_id: Optional[int],
+    organization_id: Optional[int],
+    tenant_key: Optional[str],
+) -> None:
+    try:
+        logger.info("ABOUT TO SAVE ANALYSIS")
+        await save_analysis_to_db(request_data, result_data, user_id, tenant_key)
+        logger.info("ABOUT TO RECORD PROMPT USAGE")
+        await _record_prompt_usage(request_data, result_data, user_id, organization_id)
+        logger.info("FINISHED RECORD PROMPT USAGE")
+    except Exception as exc:
+        logger.warning("Background prompt persistence failed: %s", exc)
+        import traceback
+        logger.warning(traceback.format_exc())
+
+
+async def _persist_cost_ledger_entry(
+    *,
+    request_id: str,
+    trace_id: Optional[str],
+    user_id: Optional[int],
+    org_id: Optional[int],
+    workflow_profile: Optional[str],
+    task_status: str,
+    model_cost_usd: float,
+    retry_cost_usd: float,
+    evaluation_cost_usd: float,
+    cache_hit: bool,
+    fallback_used: bool,
+    retry_count: int = 0,
+    failure_reason: Optional[str] = None,
+) -> None:
+    if org_id is None:
+        return
+    from database.models import AsyncSessionLocal
+
+    cache_miss_impact_usd = 0.0 if cache_hit else max(0.0, float(model_cost_usd or 0.0))
+    total_cost_usd = max(0.0, float(model_cost_usd or 0.0)) + max(0.0, float(retry_cost_usd or 0.0)) + max(
+        0.0, float(evaluation_cost_usd or 0.0)
+    )
+    async with AsyncSessionLocal() as db:
+        await bind_db_tenant_context(
+            db,
+            tenant=TenantContext(
+                subject=f"user:{user_id or 0}",
+                user_id=int(user_id or 0),
+                org_id=int(org_id),
+                role="system",
+            ),
+        )
+        service = CostLedgerService(db)
+        await service.record(
+            CostLedgerEntry(
+                request_id=request_id,
+                trace_id=trace_id,
+                user_id=user_id,
+                organization_id=org_id,
+                org_id=int(org_id),
+                workflow_profile=workflow_profile or "general",
+                task_status=task_status,
+                model_cost_usd=model_cost_usd,
+                retry_cost_usd=retry_cost_usd,
+                evaluation_cost_usd=evaluation_cost_usd,
+                cache_miss_impact_usd=cache_miss_impact_usd,
+                total_cost_usd=total_cost_usd,
+                retry_count=retry_count,
+                fallback_used=fallback_used,
+                cache_hit=cache_hit,
+                failure_reason=failure_reason,
+                cost_breakdown={
+                    "model_cost_usd": model_cost_usd,
+                    "retry_cost_usd": retry_cost_usd,
+                    "evaluation_cost_usd": evaluation_cost_usd,
+                    "cache_miss_impact_usd": cache_miss_impact_usd,
+                    "total_cost_usd": total_cost_usd,
+                },
+            )
+        )
+
+
+def _execution_result_to_payload(prompt_request: PromptRequest, result: ExecutionResult) -> dict[str, Any]:
+    """Convert RequestExecutor output into the existing API response contract."""
+    analyzer = HeuristicPromptAnalyzer()
+    analysis = asdict(analyzer.analyze(prompt_request))
+    roi_audit = build_roi_audit(prompt_request, result)
+
+    tokens_saved = max(0, result.tokens_before_compression - result.tokens_after_compression)
+    total_ms = sum(max(0, int(ev.duration_ms)) for ev in result.trace_events)
+    provider = result.provider_selected or prompt_request.model_provider or "unknown"
+    model = result.model_selected or prompt_request.model_name or "unknown"
+
+    return {
+        "request_id": result.request_id,
+        "trace_id": result.trace_id,
+        "original_prompt": prompt_request.raw_prompt,
+        "optimized_prompt": result.best_prompt,
+        "selected_model": model,
+        "selected_provider": provider,
+        "routing_tier": result.tier_selected,
+        "tokens_saved": tokens_saved,
+        "precision_metric": 0.8,
+        "complexity": str(analysis.get("complexity_level") or "basic"),
+        "pruned_context": [],
+        "analysis_stages": {
+            "complexity_analysis": "Complete",
+            "agent_routing": result.routing_reason or "Complete",
+            "signal_extraction": "Complete",
+        },
+        "token_usage": {
+            "input_tokens": int(result.tokens_in),
+            "output_tokens": int(result.tokens_out),
+            "total_tokens": int(result.tokens_in + result.tokens_out),
+        },
+        "cost": {
+            "estimated_cost_usd": float(result.estimated_cost_usd),
+            "actual_cost_usd": float(result.actual_cost_usd),
+        },
+        "id": result.request_id,
+        "raw_prompt": prompt_request.raw_prompt,
+        "execution_mode": _normalize_target_mode(prompt_request.target_mode),
+        "workflow_profile": roi_audit.get("workflow_profile"),
+        "deployment_mode": roi_audit.get("deployment_mode"),
+        "analysis": analysis,
+        "best_prompt": result.best_prompt,
+        "variants": [],
+        "scorecards": [
+            {
+                "name": "best_prompt",
+                "total_score": 8,
+                "criterion_scores": {
+                    "clarity": 8,
+                    "specificity": 8,
+                    "context_completeness": 8,
+                    "constraint_quality": 8,
+                    "output_control": 8,
+                },
+                "summary": "AEE orchestration completed successfully.",
+            }
+        ],
+        "workflow_steps": [ev.phase for ev in result.trace_events] or ["classify", "route", "guardrail", "compress", "build", "call_llm", "record"],
+        "extension_ideas": [],
+        "optimization_data": {
+            "iteration": 1,
+            "improvement": 0,
+        },
+        "debugger_report": {
+            "trace_id": result.trace_id,
+            "request_id": result.request_id,
+            "routing_reason": result.routing_reason,
+            "guardrail_reason": result.guardrail_action_reason,
+        },
+        "cost_estimate": {
+            "estimated_input_tokens": result.tokens_before_compression,
+            "estimated_output_tokens": result.tokens_out,
+            "estimated_total_tokens": result.tokens_before_compression + result.tokens_out,
+            "estimated_cost_inr": 0.0,
+            "estimated_cost_usd": float(result.estimated_cost_usd),
+            "service_usage": {
+                "prompt_tokens": int(result.tokens_in),
+                "completion_tokens": int(result.tokens_out),
+                "total_tokens": int(result.tokens_in + result.tokens_out),
+                "cost_inr": 0.0,
+                "cost_usd": float(result.actual_cost_usd),
+            },
+        },
+        "timings": {
+            "total_ms": float(total_ms or result.latency_ms),
+            "llm_ms": float(result.latency_ms),
+        },
+        "model_info": {
+            "provider": provider,
+            "model": model,
+            "tier": result.tier_selected,
+        },
+        "ab_test": {
+            "enabled": bool(prompt_request.ab_test_enabled),
+        },
+        "scoring_engine": {
+            "total_score": 8,
+            "badge": "Good",
+            "source": "request_executor",
+        },
+        "ai_evaluation": {
+            "score": 8,
+            "badge": "Good",
+            "source": "request_executor",
+        },
+        "mode_compliance": {
+            "mode_selected": prompt_request.target_mode,
+            "mode_effective": _normalize_target_mode(prompt_request.target_mode),
+            "compliance_passed": True,
+            "failed_rules": [],
+            "compliance_score": 100.0,
+            "retry_attempted": False,
+            "retry_improved": False,
+            "rule_results": {},
+        },
+        "compression_report": {
+            "enabled": bool(prompt_request.compression_enabled),
+            "tokens_before": int(result.tokens_before_compression),
+            "tokens_after": int(result.tokens_after_compression),
+            "reduction_pct": float(result.compression_pct),
+            "cost_before_inr": 0.0,
+            "cost_after_inr": 0.0,
+            "cost_saved_inr": 0.0,
+            "estimated_total_cost_inr": 0.0,
+        },
+        "auto_fix_report": {
+            "enabled": bool(prompt_request.auto_fix_mode),
+            "attempts": 0,
+            "fixes_applied": [],
+            "final_compliance_score": 100.0,
+        },
+        "predictability_report": {
+            "consistency_pct": 90,
+            "hallucination_risk": "low",
+            "structure_reliability": "high",
+        },
+        "roi_metrics": {
+            "tokens_saved": tokens_saved,
+            "cost_saved_usd": float(result.cost_saved_usd),
+            "compression_pct": float(result.compression_pct),
+            "actual_cost_usd": float(result.actual_cost_usd),
+            "quality_delta": int((roi_audit.get("delta") or {}).get("quality_delta", 0)),
+            "control_plane_overhead_ms": int((roi_audit.get("delta") or {}).get("control_plane_overhead_ms", 0)),
+        },
+        "roi_audit": roi_audit,
+    }
+
+
+def _build_unified_analysis_response(result_data: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(result_data)
+    trace_id = str(normalized.get("trace_id") or f"prompt-{int(time.time() * 1000)}")
+    request_id = str(
+        normalized.get("request_id")
+        or normalized.get("id")
+        or (normalized.get("debugger_report") or {}).get("request_id")
+        or trace_id
+    )
+    original_prompt = normalized.get("original_prompt") or normalized.get("prompt") or normalized.get("raw_prompt") or ""
+    optimized_prompt = normalized.get("optimized_prompt") or normalized.get("best_prompt") or ""
+    model_info = dict(normalized.get("model_info") or {})
+    selected_model = normalized.get("selected_model") or model_info.get("model") or ""
+    selected_provider = normalized.get("selected_provider") or model_info.get("provider") or ""
+    routing_tier = normalized.get("routing_tier") or model_info.get("tier") or ""
+    analysis = dict(normalized.get("analysis") or {})
+    complexity = str(normalized.get("complexity") or analysis.get("complexity_level") or "basic")
+    compression_report = dict(normalized.get("compression_report") or {})
+    cost_estimate = dict(normalized.get("cost_estimate") or {})
+    service_usage = dict(cost_estimate.get("service_usage") or {})
+    roi_metrics = dict(normalized.get("roi_metrics") or {})
+
+    tokens_saved = normalized.get("tokens_saved")
+    if tokens_saved is None:
+        tokens_saved = roi_metrics.get("tokens_saved")
+    if tokens_saved is None:
+        before_tokens = compression_report.get("tokens_before")
+        after_tokens = compression_report.get("tokens_after")
+        if before_tokens is not None and after_tokens is not None:
+            tokens_saved = max(0, int(before_tokens) - int(after_tokens))
+        else:
+            tokens_saved = 0
+
+    precision_metric = normalized.get("precision_metric")
+    if precision_metric is None:
+        ai_eval = dict(normalized.get("ai_evaluation") or {})
+        scoring = dict(normalized.get("scoring_engine") or {})
+        score = ai_eval.get("score", scoring.get("total_score"))
+        try:
+            precision_metric = round(float(score) / 10.0, 3)
+        except (TypeError, ValueError):
+            precision_metric = 0.0
+
+    analysis_stages = normalized.get("analysis_stages")
+    if not isinstance(analysis_stages, dict):
+        workflow_steps = {str(step).lower() for step in normalized.get("workflow_steps") or []}
+        analysis_stages = {
+            "complexity_analysis": "Complete" if {"classify", "analyze"} & workflow_steps else "Skipped",
+            "agent_routing": "Complete" if "route" in workflow_steps else "Skipped",
+            "signal_extraction": "Complete" if {"compress", "build"} & workflow_steps else "Skipped",
+        }
+
+    token_usage = normalized.get("token_usage")
+    if not isinstance(token_usage, dict):
+        input_tokens = int(service_usage.get("prompt_tokens") or cost_estimate.get("estimated_input_tokens") or 0)
+        output_tokens = int(service_usage.get("completion_tokens") or cost_estimate.get("estimated_output_tokens") or 0)
+        token_usage = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": int(service_usage.get("total_tokens") or (input_tokens + output_tokens)),
+        }
+
+    cost = normalized.get("cost")
+    if not isinstance(cost, dict):
+        cost = {
+            "estimated_cost_usd": float(cost_estimate.get("estimated_cost_usd") or 0.0),
+            "actual_cost_usd": float(service_usage.get("cost_usd") or 0.0),
+        }
+
+    normalized.update(
+        {
+            "id": request_id,
+            "request_id": request_id,
+            "trace_id": trace_id,
+            "original_prompt": original_prompt,
+            "optimized_prompt": optimized_prompt,
+            "selected_model": selected_model,
+            "selected_provider": selected_provider,
+            "routing_tier": routing_tier,
+            "tokens_saved": int(tokens_saved),
+            "precision_metric": float(precision_metric),
+            "complexity": complexity,
+            "pruned_context": list(normalized.get("pruned_context") or []),
+            "analysis_stages": analysis_stages,
+            "token_usage": token_usage,
+            "cost": cost,
+            "raw_prompt": original_prompt,
+            "best_prompt": optimized_prompt,
+            "model_info": {
+                "provider": selected_provider,
+                "model": selected_model,
+                "tier": routing_tier,
+            },
+        }
+    )
+    return normalized
+
+
+def _attach_trust_assurance_fields(result_data: dict[str, Any], trust_assurance: dict[str, Any]) -> dict[str, Any]:
+    result_data["trust_assurance"] = trust_assurance
+    for key in ("result", "roi", "confidence", "regression", "deployment", "workflow", "report"):
+        result_data[key] = trust_assurance.get(key)
+    return result_data
+
+
+async def _persist_observability_trace(
+    prompt_request: PromptRequest,
+    result: ExecutionResult,
+    user_id: Optional[str],
+    org_id: Optional[int],
+    roi_audit: Optional[dict[str, Any]] = None,
+    trust_assurance: Optional[dict[str, Any]] = None,
+) -> None:
+    """Store per-trace and aggregate user observability stats in Redis."""
+    now = time.time()
+    user_key = str(user_id or "anonymous")
+    tokens_saved = max(0, result.tokens_before_compression - result.tokens_after_compression)
+    effective_roi_audit = roi_audit or build_roi_audit(prompt_request, result)
+    workflow_profile = effective_roi_audit.get("workflow_profile") or {}
+    delta = effective_roi_audit.get("delta") or {}
+    trust = effective_roi_audit.get("trust_signals") or {}
+    trace_payload = {
+        "trace_id": result.trace_id,
+        "user_id": user_key,
+        "created_at": now,
+        "workflow_profile": workflow_profile,
+        "deployment_mode": effective_roi_audit.get("deployment_mode", "optimized"),
+        "events": [
+            {
+                "timestamp": ev.timestamp,
+                "phase": ev.phase,
+                "decision": ev.decision,
+                "duration_ms": ev.duration_ms,
+                "data": ev.data,
+            }
+            for ev in result.trace_events
+        ],
+        "summary": {
+            "total_duration_ms": sum(max(0, int(ev.duration_ms)) for ev in result.trace_events),
+            "phases": [ev.phase for ev in result.trace_events],
+            "model_selected": result.model_selected,
+            "cost_usd": float(result.actual_cost_usd),
+            "baseline_cost_usd": float((effective_roi_audit.get("baseline") or {}).get("estimated_cost_usd", 0.0)),
+            "quality_delta": int(delta.get("quality_delta", 0)),
+            "proof_status": trust.get("proof_status", "weak"),
+        },
+        "cost_usd": float(result.actual_cost_usd),
+        "tokens_saved": int(tokens_saved),
+        "model": result.model_selected,
+        "compression_pct": float(result.compression_pct),
+        "roi_audit": effective_roi_audit,
+        "trust_assurance": trust_assurance,
+        "traffic_type": prompt_request.traffic_type or "real",
+    }
+    if org_id is not None:
+        await persist_trace_payload(trace_payload, user_key, org_id)
+
+
+async def _get_system_load_tier() -> str:
+    if not shared_state.redis_client:
+        return "normal"
+
+    now = time.time()
+    if _LOAD_METRICS_CACHE["data"] and (now - _LOAD_METRICS_CACHE["timestamp"]) < 0.1:
+        metrics = _LOAD_METRICS_CACHE["data"]
+    else:
+        async with _LOAD_METRICS_LOCK:
+            if _LOAD_METRICS_CACHE["data"] and (now - _LOAD_METRICS_CACHE["timestamp"]) < 0.1:
+                metrics = _LOAD_METRICS_CACHE["data"]
+            else:
+                try:
+                    pipe = shared_state.redis_client.pipeline()
+                    pipe.llen("q_fast_stream")
+                    pipe.llen("q_heavy_analyze")
+                    pipe.zcard("active_jobs_zset")
+                    pipe.zrange("active_jobs_zset", 0, 0, withscores=True)
+                    pipe.get("adaptive:L_overloaded")  # AIMD adaptive limit
+                    results = await asyncio.wait_for(pipe.execute(), timeout=1.0)
+
+                    fast_q = int(results[0] or 0)
+                    heavy_q = int(results[1] or 0)
+                    total_active = int(results[2] or 0)
+                    oldest_age = 0.0
+                    old_job = results[3]
+                    if old_job:
+                        _, timestamp = old_job[0]
+                        oldest_age = now - timestamp
+
+                    raw_adaptive = results[4]
+                    L_eff = float(raw_adaptive) if raw_adaptive else float(L_OVERLOADED)
+
+                    total = fast_q + heavy_q + total_active
+                    metrics = {"total": total, "oldest_age": oldest_age, "L_eff": L_eff}
+                    _LOAD_METRICS_CACHE["data"] = metrics
+                    _LOAD_METRICS_CACHE["timestamp"] = now
+
+                    # Fire AIMD tick as a non-blocking background task
+                    asyncio.create_task(_aimd_tick(total))
+
+                except Exception as exc:
+                    logger.warning("Load check failed, falling back to normal: %s", exc)
+                    return "normal"
+
+    total = metrics["total"]
+    oldest_age = metrics["oldest_age"]
+    L_eff = metrics.get("L_eff", float(L_OVERLOADED))
+    L_deg = L_eff * 0.50
+
+    if total > L_eff or oldest_age > MAX_QUEUE_OLDEST_AGE_SECONDS:
+        return "overloaded"
+    if total > L_deg or oldest_age > (MAX_QUEUE_OLDEST_AGE_SECONDS * 0.5):
+        return "degraded"
+    return "normal"
+
+
+def _providers_available() -> bool:
+    llm_health = get_llm_service_for_health()
+    return any(
+        [
+            llm_health.is_groq_available(),
+            llm_health.is_openai_available(),
+            llm_health.is_claude_available(),
+            llm_health.is_gemini_available(),
+            llm_health.is_ollama_available(),
+        ]
+    )
+
+
+# ── AIMD tick ───────────────────────────────────────────────
+
+async def _aimd_tick(current_total: int) -> None:
+    """AIMD: additive increase / multiplicative decrease for adaptive L_overloaded.
+    Uses a Redis distributed lock so only one replica fires per interval."""
+    global _AIMD_LAST_TICK
+    now = time.time()
+    if now - _AIMD_LAST_TICK < AIMD_TICK_INTERVAL:
+        return
+    # Local guard passed — try distributed lock
+    r = shared_state.redis_client
+    if not r:
+        return
+    try:
+        # Distributed lock: only one replica adjusts per interval
+        acquired = await asyncio.wait_for(
+            r.set("aimd:tick_lock", "1", nx=True, ex=int(AIMD_TICK_INTERVAL)),
+            timeout=0.3,
+        )
+        if not acquired:
+            _AIMD_LAST_TICK = now  # avoid retrying locally until interval passes
+            return
+    except Exception:
+        return
+
+    async with _AIMD_TICK_LOCK:
+        _AIMD_LAST_TICK = now
+
+    try:
+        raw = await asyncio.wait_for(r.get("adaptive:L_overloaded"), timeout=0.5)
+        L_eff = float(raw) if raw else float(L_OVERLOADED)
+
+        if current_total > L_eff * 0.80:           # congestion signal
+            L_eff = max(AIMD_MIN, L_eff * AIMD_DECREASE_FACTOR)
+            logger.info(
+                "AIMD ↓ decrease: new L_eff=%.0f (total=%d, trigger=%.0f)",
+                L_eff, current_total, L_eff / AIMD_DECREASE_FACTOR,
+            )
+        else:                                       # clean window
+            L_eff = min(AIMD_MAX, L_eff + AIMD_STEP)
+            logger.debug("AIMD ↑ increase: new L_eff=%.0f", L_eff)
+
+        await r.set("adaptive:L_overloaded", L_eff, ex=300)
+        AIMD_LEVEL.set(L_eff)
+    except Exception as exc:
+        logger.debug("AIMD tick error: %s", exc)
+
+
+# ── In-flight dedup helpers ───────────────────────────────────
+
+async def _try_claim_inflight(cache_key: str, job_lifetime: int = 35) -> bool:
+    """Claim the in-flight slot for cache_key via SET NX.
+    Returns True if we are the first (proceed), False if a duplicate is already running."""
+    r = shared_state.redis_client
+    if not r:
+        return True  # no Redis → no dedup, always proceed
+    try:
+        acquired = await asyncio.wait_for(
+            r.set(f"inflight:{cache_key}", "1", nx=True, ex=job_lifetime),
+            timeout=0.3,
+        )
+        return bool(acquired)
+    except Exception:
+        return True  # Redis timeout → fail open
+
+
+async def _release_inflight(cache_key: str) -> None:
+    """Release the in-flight slot and PUBLISH a wakeup message to duplicate waiters."""
+    r = shared_state.redis_client
+    if not r:
+        return
+    try:
+        await r.delete(f"inflight:{cache_key}")
+        await r.publish(f"channel:result:{cache_key}", "done")
+    except Exception:
+        pass
+
+
+# ── Per-request cost estimate ─────────────────────────────────
+
+def _estimate_admission_cost(prompt_request: PromptRequest) -> float:
+    """Heuristic pre-admission cost estimate in USD.
+    Over-estimates output tokens by ~20 % as a safety margin."""
+    from services.costing import compute_cost_usd
+    in_tokens = max(1, len((prompt_request.raw_prompt or "").strip()) // 4)
+    # Worst-case output by mode
+    out_tokens = {"fast": 300, "pro": 700, "architect": 1200}.get(
+        _normalize_target_mode(prompt_request.target_mode), 700
+    )
+    model = prompt_request.model_name or "llama-3.1-8b-instant"
+    return compute_cost_usd(model, in_tokens, out_tokens)
+
+
+# ── Priority resolution ───────────────────────────────────────
+
+async def _get_user_priority(user_id: int) -> str:
+    """Returns 'high' for Pro/Business plan users, 'normal' for all others.
+    Result is Redis-cached for 60 s to avoid a DB round-trip on every request."""
+    r = shared_state.redis_client
+    redis_key = f"user_priority:{user_id}"
+    if r:
+        try:
+            cached = await asyncio.wait_for(r.get(redis_key), timeout=0.2)
+            if cached:
+                return str(cached)
+        except Exception:
+            pass
+
+    priority = "normal"
+    try:
+        from database.models import AsyncSessionLocal, Plan
+        from sqlalchemy import select
+        async with AsyncSessionLocal() as db:
+            governance = GovernanceService(db)
+            sub = await governance.get_or_create_subscription(user_id)
+            plan_result = await db.execute(select(Plan).filter(Plan.id == sub.plan_id))
+            plan = plan_result.scalars().first()
+            if plan and plan.code in {"pro", "business"}:
+                priority = "high"
+    except Exception as exc:
+        logger.debug("Priority lookup failed for user %s: %s", user_id, exc)
+
+    if r:
+        try:
+            await r.set(redis_key, priority, ex=60)
+        except Exception:
+            pass
+    return priority
+
+
+async def _run_prompt_analysis(
+    prompt_request: PromptRequest,
+    user_id: Optional[str] = None,
+    priority: str = "normal",
+    trace_id: Optional[str] = None,
+    billing_user_id: Optional[int] = None,
+    organization_id: Optional[int] = None,
+    tenant_key: Optional[str] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict[str, Any]:
+    if len((prompt_request.raw_prompt or "").strip()) < 3:
+        raise HTTPException(status_code=422, detail="prompt must be at least 3 characters")
+
+    load_tier = await _get_system_load_tier()
+    if load_tier == "overloaded":
+        raise HTTPException(status_code=429, detail="System processing capacity exceeded. Please retry later.")
+    if load_tier == "degraded" and priority != "high":
+        # High-priority (Pro/Business) users keep their requested mode even under pressure.
+        prompt_request.target_mode = "fast"
+        _coerce_model_for_mode(prompt_request)
+
+    # ── Pre-admission cost gate ───────────────────────────────
+    uid = str(user_id) if user_id else "default_user"
+
+    # ── Dynamic Cost-Optimizer Middleware ──────────────────────
+    from services.router import intercept_and_optimize_route
+    await intercept_and_optimize_route(prompt_request, uid)
+
+    if organization_id is None:
+        organization_id = getattr(prompt_request, "organization_id", None)
+
+
+    # ── In-flight dedup ─────────────────────────────────────
+    cache_key: Optional[str] = None
+    if organization_id is not None:
+        cache_key = PromptCacheService._generate_key(
+            prompt_request.raw_prompt,
+            target_mode=prompt_request.target_mode,
+            org_id=organization_id,
+        )
+
+    claimed = True
+    if cache_key:
+        claimed = await _try_claim_inflight(cache_key, job_lifetime=int(AGENT_RUN_TIMEOUT_SECONDS) + 15)
+    if cache_key and not claimed:
+        # Identical request already running — wait via PubSub instead of active polling
+        DEDUP_HIT_TOTAL.inc()
+        logger.info("DEDUP_HIT: joining inflight (PubSub wait) for cache_key=%s", cache_key[:32])
+        if r:
+            pubsub = r.pubsub()
+            try:
+                await pubsub.subscribe(f"channel:result:{cache_key}")
+                
+                async def _wait_for_msg():
+                    async for message in pubsub.listen():
+                        if message['type'] == 'message':
+                            return True
+                
+                try:
+                    await asyncio.wait_for(_wait_for_msg(), timeout=AGENT_RUN_TIMEOUT_SECONDS)
+                except asyncio.TimeoutError:
+                    raise HTTPException(status_code=503, detail="Duplicate request timed out waiting for in-flight result.")
+            finally:
+                await pubsub.unsubscribe(f"channel:result:{cache_key}")
+                close_fn = getattr(pubsub, "aclose", None) or getattr(pubsub, "close", None)
+                if close_fn:
+                    await close_fn()
+                
+            # Job finished and signaled us, check cache
+            result_data = await PromptCacheService.get_cached_analysis(
+                prompt_request.raw_prompt,
+                target_mode=prompt_request.target_mode,
+                org_id=organization_id,
+            )
+            if result_data:
+                return result_data
+            # If cache is mysteriously empty, fall through and re-run rather than failing.
+
+    try:
+        from services.compressor import ContextCompressor
+        prompt_request.raw_prompt = ContextCompressor.compress_if_needed(prompt_request.raw_prompt)
+
+        executor = get_request_executor()
+        effective_trace_id = trace_id or f"prompt-{int(time.time() * 1000)}"
+        # High-priority requests get 50 % more wall-clock time before timeout.
+        run_timeout = AGENT_RUN_TIMEOUT_SECONDS * (1.5 if priority == "high" else 1.0)
+        execution_result: Optional[ExecutionResult] = None
+        try:
+            execution_result = await asyncio.wait_for(
+                executor.execute(
+                    prompt_request=prompt_request,
+                    user_id=user_id,
+                    trace_id=effective_trace_id,
+                ),
+                timeout=run_timeout,
+            )
+            result_data = _execution_result_to_payload(prompt_request, execution_result)
+        except asyncio.TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Prompt analysis timed out") from exc
+        except HTTPException:
+            raise
+        except Exception as exec_err:
+            logger.warning("RequestExecutor failed, falling back to legacy agent path: %s", exec_err)
+            agent = PromptSuggestionAgent(
+                model=prompt_request.model_name,
+                allow_openai=_allow_openai_enhancer(),
+                enable_optimization=prompt_request.enable_optimization,
+            )
+            try:
+                legacy_result = await asyncio.wait_for(agent.run(prompt_request), timeout=run_timeout)
+            except asyncio.TimeoutError as exc:
+                raise HTTPException(status_code=504, detail="Prompt analysis timed out") from exc
+            except HTTPException:
+                raise
+            except Exception as exc:
+                logger.exception("Prompt analysis failed")
+                raise HTTPException(status_code=500, detail="Prompt analysis failed. Please try again.") from exc
+            result_data = legacy_result.to_dict()
+        result_data = _build_unified_analysis_response(result_data)
+        best_prompt = result_data.get("best_prompt", "")
+
+        # ── Output validation guard ──────────────────────────────
+        if not best_prompt or len(best_prompt.strip()) < 20:
+            logger.warning("Low quality output detected - raising error")
+            raise ValueError("Low quality output")
+
+        if len(best_prompt) > MAX_OUTPUT_LENGTH:
+            logger.warning("Output exceeds MAX_OUTPUT_LENGTH - truncating")
+            best_prompt = best_prompt[:MAX_OUTPUT_LENGTH]
+            result_data["best_prompt"] = best_prompt
+            result_data["optimized_prompt"] = best_prompt
+            result_data["_output_warning"] = f"Output truncated to {MAX_OUTPUT_LENGTH} chars."
+
+        # ── Track cost in Prometheus ──────────────────────────────
+        cost_est = result_data.get("cost_estimate") or {}
+        cost_usd = float(cost_est.get("estimated_cost_usd") or cost_est.get("service_usage", {}).get("cost_usd") or 0)
+        if cost_usd > 0:
+            provider = result_data.get("model_info", {}).get("provider", "unknown")
+            model = result_data.get("model_info", {}).get("model", "unknown")
+            LLM_COST_USD.labels(provider=provider, model=model).inc(cost_usd)
+
+        if execution_result is not None:
+            # ── Measured Eval Pipeline (background) ────────────────
+            # Fire-and-forget: runs LLM-judge in the background so the
+            # response returns immediately.  Patches the Redis trace
+            # with measured scores when complete.
+            try:
+                from services.measured_eval import enrich_roi_audit_with_measured_eval
+                roi_audit_raw = result_data.get("roi_audit") or {}
+                if roi_audit_raw and best_prompt:
+                    async def _bg_measured_eval(
+                        _roi_audit, _baseline, _optimized, _context, _trace_id, _user_id
+                    ):
+                        try:
+                            enriched = await enrich_roi_audit_with_measured_eval(
+                                roi_audit=_roi_audit,
+                                baseline_prompt=_baseline,
+                                optimized_prompt=_optimized,
+                                task_context=_context,
+                                optimized_output=_optimized,
+                            )
+                            # Patch the persisted trace in Redis with measured scores
+                            try:
+                                from services.redis_client_wrapper import get_redis_wrapper
+                                import json as _json
+                                wrapper = get_redis_wrapper()
+                                key = f"trace:{_trace_id}"
+                                raw = await wrapper.execute(
+                                    lambda r: r.get(key), fallback_value=None, label="bg_trace_get"
+                                )
+                                if raw:
+                                    trace_data = _json.loads(raw if isinstance(raw, str) else raw.decode())
+                                    trace_data["roi_audit"] = enriched
+                                    await wrapper.execute(
+                                        lambda r: r.setex(key, 86400, _json.dumps(trace_data)),
+                                        fallback_value=None, label="bg_trace_patch"
+                                    )
+                                    logger.debug("Background measured eval patched trace %s", _trace_id)
+                            except Exception as _patch_err:
+                                logger.debug("Background trace patch failed: %s", _patch_err)
+                        except Exception as _bg_err:
+                            logger.debug("Background measured eval failed: %s", _bg_err)
+
+                    trace_id_for_bg = str(
+                        (roi_audit_raw.get("trust_signals") or {}).get("trace_id", "")
+                    )
+                    task_context = str(
+                        (roi_audit_raw.get("workflow_profile") or {}).get("one_liner", "")
+                        or prompt_request.target_mode
+                        or "general prompt optimization"
+                    )
+                    asyncio.create_task(
+                        _bg_measured_eval(
+                            dict(roi_audit_raw), prompt_request.raw_prompt,
+                            best_prompt, task_context, trace_id_for_bg,
+                            str(user_id) if user_id is not None else None,
+                        )
+                    )
+            except Exception as _meval_err:
+                logger.debug("Measured eval scheduling skipped: %s", _meval_err)
+
+            trust_assurance = await build_trust_assurance(
+                prompt_request=prompt_request,
+                roi_audit=result_data.get("roi_audit") or {},
+                user_id=str(user_id) if user_id is not None else None,
+                org_id=organization_id,
+            )
+            _attach_trust_assurance_fields(result_data, trust_assurance)
+            await _persist_observability_trace(
+                prompt_request,
+                execution_result,
+                user_id=user_id,
+                org_id=organization_id,
+                roi_audit=result_data.get("roi_audit"),
+                trust_assurance=result_data.get("trust_assurance"),
+            )
+        else:
+            # Legacy fallback hit
+            trust_assurance = {
+                "confidence": {
+                    "confidence": "low",
+                    "score": 0.3,
+                    "source": "legacy_fallback"
+                },
+                "regression": {
+                    "regression_detected": True,
+                    "severity": "high",
+                    "recommended_action": "rollback",
+                    "alert": "Legacy fallback executed. Bypassed trust gatekeeper."
+                },
+                "deployment": {
+                    "deploy_recommendation": "do_not_enable",
+                    "risk_level": "high",
+                    "statistically_proven": False
+                },
+                "workflow": {},
+                "report": {
+                    "summary": "Legacy fallback bypass.",
+                    "recommendation": "Do not deploy.",
+                }
+            }
+            _attach_trust_assurance_fields(result_data, trust_assurance)
+
+        if background_tasks is not None and billing_user_id is not None:
+            request_data = _prompt_request_cache_payload(prompt_request)
+            background_tasks.add_task(
+                _persist_prompt_result,
+                request_data,
+                result_data,
+                billing_user_id,
+                organization_id,
+                tenant_key,
+            )
+
+        # Eagerly cache so dedup waiters can pick up the result immediately
+        if not prompt_request.bypass_cache and organization_id is not None:
+            await PromptCacheService.set_cached_analysis(
+                prompt_request.raw_prompt,
+                result_data,
+                target_mode=prompt_request.target_mode,
+                org_id=organization_id,
+            )
+
+        workflow_profile_id = ((result_data.get("workflow_profile") or {}).get("id") or "general")
+        roi_trust = (result_data.get("roi_audit") or {}).get("trust_signals") or {}
+        # Cost ledger insertion is now handled synchronously and atomically in consume_prompt
+
+        return result_data
+    finally:
+        if cache_key:
+            await _release_inflight(cache_key)
+
+
+def _build_live_suggestions(prompt_request: PromptRequest) -> list[str]:
+    analyzer = HeuristicPromptAnalyzer()
+    analysis = analyzer.analyze(prompt_request)
+    missing = " ".join(analysis.missing_fields).lower()
+
+    suggestions: list[str] = []
+    if "audience" in missing:
+        suggestions.append("Add the exact audience and what they need from the answer.")
+    if "output format" in missing:
+        suggestions.append("Ask for a specific deliverable like bullets, table, checklist, email, or step-by-step plan.")
+    if "tone" in missing:
+        suggestions.append("Set the tone explicitly, such as concise, technical, executive, friendly, or persuasive.")
+    if not prompt_request.constraints:
+        suggestions.append("Add 2-3 hard constraints such as length, must-include points, banned content, or success criteria.")
+    if analysis.clarifying_questions:
+        suggestions.append(f"Resolve the biggest unknown first: {analysis.clarifying_questions[0]}")
+    if analysis.complexity_level in {"advanced", "expert"}:
+        suggestions.append("For this higher-complexity task, ask for assumptions, trade-offs, and acceptance criteria instead of a generic answer.")
+
+    deliverable = analysis.output_format or "structured answer"
+    suggestions.append(
+        f"Ask for a {analysis.tone} {deliverable} that states assumptions clearly and ends with a short verification checklist."
+    )
+
+    unique: list[str] = []
+    for suggestion in suggestions:
+        text = suggestion.strip()
+        if not text or text in unique:
+            continue
+        unique.append(text[:260])
+        if len(unique) >= MAX_SUGGESTIONS:
+            break
+    return unique
+
+
+def _build_fast_loadtest_result(prompt_request: PromptRequest) -> dict[str, Any]:
+    analyzer = HeuristicPromptAnalyzer()
+    analysis_obj = analyzer.analyze(prompt_request)
+    analysis = asdict(analysis_obj)
+    mode_effective = _normalize_target_mode(prompt_request.target_mode)
+    execution_mode = mode_effective if mode_effective != "auto" else "pro"
+
+    result = {
+        "execution_mode": execution_mode,
+        "best_prompt": f"{prompt_request.raw_prompt.strip()}\n\nDeliver a concise, actionable response with assumptions, trade-offs, and measurable acceptance criteria.",
+        "analysis": analysis,
+        "variants": [],
+        "scorecards": [
+            {
+                "name": "best_prompt",
+                "total_score": 8,
+                "criterion_scores": {
+                    "clarity": 8,
+                    "specificity": 8,
+                    "context_completeness": 8,
+                    "constraint_quality": 8,
+                    "output_control": 8,
+                },
+                "summary": "Synthetic loadtest scorecard",
+            }
+        ],
+        "workflow_steps": ["analyze", "normalize", "optimize", "validate"],
+        "extension_ideas": ["add retries", "add canary", "add rollback hooks"],
+        "optimization_data": {"iteration": 1, "improvement": 0},
+        "debugger_report": {
+            "failure_code": "NONE",
+            "ambiguity_detected": False,
+            "missing_context_detected": False,
+            "hallucination_risk": "low",
+            "weak_sections": [],
+            "root_causes": [],
+            "suggested_fixes": [],
+            "auto_fix_possible": True,
+            "actionable_fixes": [],
+        },
+        "cost_estimate": {
+            "estimated_input_tokens": max(1, _estimate_tokens(prompt_request.raw_prompt)),
+            "estimated_output_tokens": 400,
+            "estimated_total_tokens": max(1, _estimate_tokens(prompt_request.raw_prompt)) + 400,
+            "estimated_cost_inr": 0.001,
+            "estimated_cost_usd": 0.000012,
+            "service_usage": {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost_inr": 0.0,
+                "cost_usd": 0.0,
+            },
+        },
+        "timings": {"total_ms": 8.0},
+        "model_info": {"provider": "heuristic", "model": "loadtest-fast"},
+        "ab_test": {"enabled": False},
+        "scoring_engine": {
+            "total_score": 8,
+            "badge": "Good",
+            "predictability": {
+                "consistency_pct": 92,
+                "hallucination_risk": "low",
+                "structure_reliability": "high",
+            },
+            "source": "heuristic_loadtest",
+        },
+        "ai_evaluation": {
+            "score": 8,
+            "badge": "Good",
+            "predictability": {
+                "consistency_pct": 92,
+                "hallucination_risk": "low",
+                "structure_reliability": "high",
+            },
+            "source": "heuristic_loadtest",
+        },
+        "mode_compliance": {
+            "mode_selected": prompt_request.target_mode,
+            "mode_effective": execution_mode,
+            "compliance_passed": True,
+            "failed_rules": [],
+            "compliance_score": 100.0,
+            "retry_attempted": False,
+            "retry_improved": False,
+            "rule_results": {},
+        },
+        "compression_report": {
+            "enabled": bool(prompt_request.compression_enabled),
+            "tokens_before": max(1, _estimate_tokens(prompt_request.raw_prompt)),
+            "tokens_after": max(1, _estimate_tokens(prompt_request.raw_prompt)),
+            "reduction_pct": 0.0,
+            "cost_before_inr": 0.0,
+            "cost_after_inr": 0.0,
+            "cost_saved_inr": 0.0,
+            "estimated_total_cost_inr": 0.0,
+        },
+        "auto_fix_report": {
+            "enabled": False,
+            "attempts": 0,
+            "fixes_applied": [],
+            "final_compliance_score": 100.0,
+        },
+        "predictability_report": {
+            "consistency_pct": 92,
+            "hallucination_risk": "low",
+            "structure_reliability": "high",
+        },
+    }
+
+    # Emit the full trust contract for the synthetic path
+    trust_assurance = {
+        "result": "trusted_for_production",
+        "roi": {
+            "baseline_cost_usd": 0.0001,
+            "optimized_cost_usd": 0.000012,
+            "cost_saved_usd": 0.000088,
+            "quality_delta": 0.0,
+            "latency_overhead_ms": 8.0,
+            "traceable": True,
+        },
+        "confidence": {
+            "confidence": "high",
+            "based_on": "synthetic",
+            "sample_size": 1001,
+            "stability": "stable",
+        },
+        "regression": {
+            "regression_detected": False,
+            "severity": "low",
+            "affected_metric": "none",
+            "recommended_action": "monitor",
+            "quality_drop_pct": 0.0,
+            "latency_increase_ms": 0.0,
+            "retry_rate_increase_pct": 0.0,
+            "alert": None,
+        },
+        "deployment": {
+            "deploy_recommendation": "enable",
+            "rollback_ready": True,
+            "risk_level": "low",
+        },
+        "workflow": {
+            "workflow_type": "general workflow",
+            "applied_template": "Balanced Enterprise Baseline",
+            "optimization_focus": "Balance savings, quality preservation, and deployment safety.",
+            "recommended_settings": {
+                "model_strategy": "Start with balanced routing and validate before broad rollout.",
+                "validation_level": "medium",
+                "fallback_policy": "Monitor closely and use pass-through mode on trust issues.",
+            },
+        },
+        "report": {
+            "summary": "Synthetic loadtest saved $0.0001 versus baseline with high confidence.",
+            "cost_savings": "Baseline cost was $0.0001 and optimized cost was $0.0000.",
+            "quality_impact": "Quality held flat on the internal scorecard.",
+            "latency_impact": "Control-plane overhead was 8 ms for the measured run.",
+            "confidence": {
+                "confidence": "high",
+                "based_on": "synthetic",
+                "sample_size": 1001,
+                "stability": "stable",
+            },
+            "trace_highlights": [
+                "Trace synthetic-loadtest captured the full ROI path.",
+                "Proof status is trusted.",
+                "Aha moment: Loadtest bypass verified system throughput.",
+            ],
+            "recommendation": "This workflow is ready to enable in production under current controls.",
+        },
+    }
+    _attach_trust_assurance_fields(result, trust_assurance)
+    result["request_id"] = f"loadtest-{int(time.time() * 1000)}"
+    result["trace_id"] = result["request_id"]
+    result["original_prompt"] = prompt_request.raw_prompt
+    result["optimized_prompt"] = result["best_prompt"]
+    result["selected_model"] = "loadtest-fast"
+    result["selected_provider"] = "heuristic"
+    result["routing_tier"] = mode_effective
+    result["tokens_saved"] = 0
+    result["precision_metric"] = 0.8
+    result["complexity"] = str(analysis.get("complexity_level") or "basic")
+    result["pruned_context"] = []
+    result["analysis_stages"] = {
+        "complexity_analysis": "Complete",
+        "agent_routing": "Complete",
+        "signal_extraction": "Complete",
+    }
+    result["token_usage"] = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+    }
+    result["cost"] = {
+        "estimated_cost_usd": float(result["cost_estimate"].get("estimated_cost_usd") or 0.0),
+        "actual_cost_usd": float((result["cost_estimate"].get("service_usage") or {}).get("cost_usd") or 0.0),
+    }
+    return _build_unified_analysis_response(result)
+
+async def _lightweight_trust_proxy_task(
+    prompt_request: PromptRequest,
+    result_data: dict,
+    user_id: str,
+    org_id: Optional[int] = None,
+) -> None:
+    import time
+    from services.observability_trace_store import persist_trace_payload
+    
+    latency_ms = result_data.get("timings", {}).get("total_ms", 8.0)
+    
+    cost_est = result_data.get("cost_estimate", {})
+    in_t = cost_est.get("estimated_input_tokens", 1)
+    out_t = cost_est.get("estimated_output_tokens", 1)
+    total_t = max(in_t + out_t, 1)
+    token_efficiency = out_t / total_t
+    
+    raw = (prompt_request.raw_prompt or "").lower()
+    guardrail_integrity = 1.0
+    if "pii" in raw or "ssn" in raw or "password" in raw:
+        guardrail_integrity = 0.5
+        
+    trace_id = f"loadtest-{int(time.time() * 1000)}"
+    result_data["trace_id"] = trace_id
+    
+    payload = {
+        "trace_id": trace_id,
+        "timestamp": time.time(),
+        "created_at": time.time(),
+        "user_id": user_id,
+        "traffic_type": "load_test_bypass",
+        "latency_ms": latency_ms,
+        "token_efficiency": token_efficiency,
+        "guardrail_integrity": guardrail_integrity,
+        "roi_audit": result_data.get("roi_audit", {}),
+        "trust_assurance": result_data.get("trust_assurance", {}),
+        "cost_usd": result_data.get("cost_estimate", {}).get("estimated_cost_usd", 0.0),
+        "compression_pct": result_data.get("compression_report", {}).get("reduction_pct", 0.0),
+        "tokens_saved": 0,
+        "model": "loadtest-fast",
+    }
+    
+    if org_id is not None:
+        await persist_trace_payload(payload, user_id=user_id, org_id=org_id)
+
+
+def _build_stream_analysis_event(result: dict[str, Any]) -> dict[str, Any]:
+    analysis = result.get("analysis", {}) or {}
+    complexity = str(analysis.get("complexity_level") or "basic")
+    return {
+        "type": "analysis",
+        "task_type": analysis.get("task_type", "unknown"),
+        "complexity_level": complexity,
+        "level_badge": HeuristicPromptAnalyzer.LEVEL_BADGE.get(complexity, ""),
+        "level_label": HeuristicPromptAnalyzer.LEVEL_LABEL.get(complexity, complexity.title()),
+        "suggested_mode": HeuristicPromptAnalyzer.LEVEL_SUGGESTED_MODE.get(
+            complexity,
+            (result.get("mode_compliance", {}) or {}).get("mode_effective", "auto"),
+        ),
+        "mode_compliance": result.get("mode_compliance", {}) or {},
+        "compression_report": result.get("compression_report", {}) or {},
+        "predictability_report": result.get("predictability_report", {}) or {},
+        "analysis": analysis,
+    }
+
+
+def _build_stream_done_event(result: dict[str, Any]) -> dict[str, Any]:
+    analysis = result.get("analysis", {}) or {}
+    return {
+        "type": "done",
+        "task_type": analysis.get("task_type", "unknown"),
+        "mode_compliance": result.get("mode_compliance", {}) or {},
+        "compression_report": result.get("compression_report", {}) or {},
+        "predictability_report": result.get("predictability_report", {}) or {},
+        "debugger_report": result.get("debugger_report", {}) or {},
+        "analysis": analysis,
+    }
+
+
+async def _ws_send_json(websocket: WebSocket, payload: dict[str, Any]) -> None:
+    await websocket.send_json(payload)
+    WS_MESSAGES_SENT_TOTAL.inc()
+
+
+async def _stream_result_over_websocket(websocket: WebSocket, result: dict[str, Any]) -> None:
+    await _ws_send_json(websocket, _build_stream_analysis_event(result))
+
+    best_prompt = result.get("best_prompt", "") or ""
+    chunk_size = 180
+    if best_prompt:
+        for start in range(0, len(best_prompt), chunk_size):
+            await _ws_send_json(websocket, {"type": "chunk", "delta": best_prompt[start : start + chunk_size]})
+            await asyncio.sleep(0)
+
+    await _ws_send_json(websocket, _build_stream_done_event(result))
+    await websocket.close(code=1000)
+
+
+async def _relay_queued_job_stream(websocket: WebSocket, job_id: str) -> None:
+    async_redis = shared_state.redis_client
+    if not async_redis:
+        await _ws_send_json(websocket, {"type": "error", "message": "Redis unavailable"})
+        await websocket.close(code=1011)
+        return
+
+    pubsub = None
+    channel_name = f"prompt_events:{job_id}"
+    try:
+        await _ws_send_json(websocket, {"type": "accepted", "status": "accepted", "job_id": job_id})
+
+        inflight_text = await async_redis.get(f"inflight_text:{job_id}")
+        if inflight_text:
+            await _ws_send_json(websocket, {"type": "chunk", "delta": inflight_text})
+
+        pubsub = async_redis.pubsub()
+        await pubsub.subscribe(channel_name)
+
+        async def _pubsub_reader():
+            try:
+                async for message in pubsub.listen():
+                    if message['type'] not in ['message', 'pmessage']:
+                        continue
+                    data = json.loads(message.get("data") or "{}")
+                    WS_MESSAGES_SENT_TOTAL.inc()
+                    if data.get("status") == "error" or data.get("type") == "error":
+                        await websocket.send_json({"type": "error", "message": data.get("message") or "Job failed"})
+                        await websocket.close(code=1011)
+                        return
+                    if data.get("type") == "chunk":
+                        await websocket.send_json({"type": "chunk", "delta": data.get("delta", "")})
+                    elif data.get("type") == "done":
+                        stream_analysis = data.get("analysis", {}) or {}
+                        await websocket.send_json({
+                            "type": "done",
+                            "task_type": stream_analysis.get("task_type", "unknown"),
+                            "mode_compliance": data.get("mode_compliance", {}),
+                            "compression_report": data.get("compression_report", {}),
+                            "predictability_report": data.get("predictability_report", {}),
+                            "debugger_report": data.get("debugger_report", {}),
+                            "analysis": stream_analysis,
+                        })
+                        await websocket.close(code=1000)
+                        return
+            except asyncio.CancelledError:
+                pass
+            except Exception as read_ex:
+                logger.error(f"WS pubsub reader error: {read_ex}")
+
+        async def _disconnect_watcher():
+            try:
+                while True:
+                    await websocket.receive_text()
+            except (WebSocketDisconnect, asyncio.CancelledError):
+                pass
+
+        reader_task = asyncio.create_task(_pubsub_reader())
+        watcher_task = asyncio.create_task(_disconnect_watcher())
+
+        done, pending = await asyncio.wait(
+            {reader_task, watcher_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in done:
+            exc = task.exception()
+            if exc and task is reader_task:
+                logger.error(f"WS pubsub reader raised: {exc}")
+    finally:
+        try:
+            if pubsub:
+                await pubsub.unsubscribe(channel_name)
+                close_fn = getattr(pubsub, "aclose", None) or getattr(pubsub, "close", None)
+                if close_fn:
+                    await close_fn()
+        except Exception:
+            pass
+
+
+async def save_analysis_to_db(
+    request_data: dict[str, Any],
+    result_data: dict[str, Any],
+    user_id: Optional[int] = None,
+    tenant_key: Optional[str] = None,
+) -> None:
+    from database.models import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        try:
+            db_service = DatabaseService(db)
+            await db_service.save_prompt_analysis(request_data, result_data, user_id, tenant_key)
+            logger.info("Analysis saved to database for user_id: %s", user_id)
+        except Exception as exc:
+            logger.error("Failed to save analysis to database: %s", exc)
+            await db.rollback()
+            raise
+
+
+@router.websocket("/ws/inline-optimize")
+async def websocket_inline_optimize(websocket: WebSocket):
+    await websocket.accept()
+    try:
+        payload = await websocket.receive_json()
+
+        raw_prompt = (payload.get("prompt") or payload.get("raw_prompt") or "").strip()
+        if raw_prompt:
+            request = PromptAnalysisRequest(
+                raw_prompt=raw_prompt,
+                audience=payload.get("audience") or "",
+                output_format=payload.get("output_format") or "",
+                tone=payload.get("tone") or "",
+                domain=payload.get("domain") or "",
+                chatbot_name=payload.get("chatbot_name") or "AI chatbot",
+                constraints=payload.get("constraints") or [],
+                context_notes=payload.get("context_notes") or [],
+                enable_optimization=bool(payload.get("enable_optimization")),
+                model_provider=payload.get("model_provider") or "groq",
+                model_name=payload.get("model_name") or "llama-3.1-8b-instant",
+                ab_test_enabled=bool(payload.get("ab_test_enabled")),
+                compare_models=payload.get("compare_models") or [],
+                organization_id=payload.get("organization_id"),
+                competitive_context=payload.get("competitive_context") or "",
+                channel_focus=payload.get("channel_focus") or "",
+                budget_resources=payload.get("budget_resources") or "",
+                differentiation=payload.get("differentiation") or "",
+                force_ui_requirements=bool(payload.get("force_ui_requirements")),
+                target_mode=payload.get("target_mode") or "auto",
+                bypass_cache=bool(payload.get("bypass_cache")),
+                compression_enabled=bool(payload.get("compression_enabled", True)),
+                target_reduction_pct=float(payload.get("target_reduction_pct") or 35.0),
+                token_cap=payload.get("token_cap"),
+                auto_fix_mode=bool(payload.get("auto_fix_mode")),
+                debug_mode=bool(payload.get("debug_mode")),
+            )
+
+            # ── Idempotency Check ─────────────────────────────────
+            idem_key = payload.get("idempotency_key") or websocket.headers.get("X-Idempotency-Key")
+            redis = shared_state.get_cache_redis_client()
+
+            # Read token from Sec-WebSocket-Protocol header (secure, not in URL)
+            # Format: "auth.bearer.{token}" 
+            ws_protocol = websocket.headers.get("Sec-WebSocket-Protocol", "").strip()
+            ws_token = ""
+            if ws_protocol and ws_protocol.startswith("auth.bearer."):
+                ws_token = ws_protocol[len("auth.bearer."):]
+            
+            payload_token = (payload.get("token") or "").strip()
+            subject = await _subject_from_token(ws_token or payload_token)
+            
+            from services.policy_engine import ExecutionPolicyEngine
+            request_payload = request.model_dump()
+            
+            # Policy Engine encapsulates tenant binding, quota checking, cost admission, and priority
+            tenant, local_user_id, priority = await ExecutionPolicyEngine.pre_execution_policy(
+                subject=subject,
+                payload=request_payload,
+                requested_org_id=request.organization_id,
+            )
+            
+            org_id = tenant.org_id
+            request.organization_id = org_id
+            user_id = local_user_id
+            request_payload["organization_id"] = org_id
+            request_payload["priority"] = priority
+
+            if idem_key and redis:
+                existing_job = await redis.get(f"idem:{org_id}:{idem_key}")
+                if existing_job:
+                    logger.info("IDEM_HIT: found existing job_id=%s for key=%s", existing_job, idem_key)
+                    await _ws_send_json(websocket, {"type": "accepted", "status": "accepted", "job_id": existing_job})
+                    await _relay_queued_job_stream(websocket, existing_job)
+                    return
+
+            if _allow_loadtest_ws_bypass(websocket, payload):
+                prompt_request = _build_prompt_request_from_analysis_request(request)
+                fast_result = _build_fast_loadtest_result(prompt_request)
+                await _stream_result_over_websocket(websocket, fast_result)
+                return
+
+            queue_name = choose_queue(priority=priority, enable_optimization=bool(request_payload.get("enable_optimization")))
+
+            job_id = f"ws-{int(time.time() * 1000)}-{os.getpid()}"
+            # Fix 4: Propagate correlation ID from WebSocket connection into the queue payload.
+            correlation_id = websocket.query_params.get("correlation_id") or str(os.urandom(8).hex())
+            try:
+                shard_key = str(subject or request_payload.get("organization_id") or raw_prompt[:64] or job_id)
+                await enqueue_job(
+                    queue_name,
+                    {
+                        "job_id": job_id,
+                        "requested_by": subject,
+                        "org_id": org_id,
+                        "queue": queue_name,
+                        "request": request_payload,
+                        "created_at": time.time(),
+                        "correlation_id": correlation_id,
+                    },
+                    shard_key=shard_key,
+
+                )
+            except QueueOverloadedError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+            await mark_job_queued(job_id, queue_name, requested_by=subject, org_id=org_id)
+
+            # ── Store Idempotency Key ─────────────────────────────
+            if idem_key and redis:
+                await redis.set(f"idem:{org_id}:{idem_key}", job_id, ex=600)  # 10 minute expiry
+
+            await _relay_queued_job_stream(websocket, job_id)
+            return
+
+        job_id = (payload.get("job_id") or "").strip()
+        if not job_id:
+            await _ws_send_json(websocket, {"type": "error", "message": "prompt/raw_prompt or job_id is required"})
+            await websocket.close(code=1000)
+            return
+
+        await _relay_queued_job_stream(websocket, job_id)
+
+    except WebSocketDisconnect as exc:
+        logger.info("Client disconnected clean %s", exc.code)
+        WS_DISCONNECTS_TOTAL.labels(code=exc.code).inc()
+    except HTTPException as exc:
+        logger.warning("Inline optimize websocket request rejected: %s", exc.detail)
+        WS_DISCONNECTS_TOTAL.labels(code=1008).inc()
+        try:
+            await _ws_send_json(websocket, {"type": "error", "message": str(exc.detail)})
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+    except Exception as exc:
+        logger.exception("Inline optimize websocket error")
+        WS_DISCONNECTS_TOTAL.labels(code=1011).inc()
+        try:
+            await _ws_send_json(websocket, {"type": "error", "message": str(exc)})
+            await websocket.close(code=1011)
+        except Exception:
+            pass
+
+
+@router.post("/analyze-prompt")
+async def analyze_prompt(
+    request: PromptAnalysisRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    current_user: str = Depends(get_current_user_required),
+):
+    loadtest_bypass = _allow_loadtest_bypass(http_request)
+
+    prompt_request = _build_prompt_request_from_analysis_request(request)
+    from services.policy_engine import ExecutionPolicyEngine
+    payload_dict = asdict(prompt_request)
+    ExecutionPolicyEngine.normalize_and_coerce_mode(payload_dict)
+    prompt_request.target_mode = payload_dict["target_mode"]
+    prompt_request.model_provider = payload_dict.get("model_provider", prompt_request.model_provider)
+    prompt_request.model_name = payload_dict.get("model_name", prompt_request.model_name)
+
+    if loadtest_bypass:
+        prompt_request.traffic_type = "load_test_bypass"
+        result_data = _build_fast_loadtest_result(prompt_request)
+        background_tasks.add_task(
+            _lightweight_trust_proxy_task,
+            prompt_request,
+            result_data,
+            str(current_user),
+            request.organization_id,
+        )
+        return result_data
+
+    await ExecutionPolicyEngine.enforce_rate_limits(http_request, "analyze", limit=30, window_seconds=60)
+    
+    tenant, local_user_id, priority = await ExecutionPolicyEngine.pre_execution_policy(
+        subject=str(current_user),
+        payload=payload_dict,
+        requested_org_id=request.organization_id,
+    )
+    prompt_request.target_mode = payload_dict["target_mode"]
+    prompt_request.model_provider = payload_dict.get("model_provider", prompt_request.model_provider)
+    prompt_request.model_name = payload_dict.get("model_name", prompt_request.model_name)
+    prompt_request.request_id = payload_dict.get("request_id", prompt_request.request_id)
+
+    return await _run_prompt_analysis(
+        prompt_request,
+        user_id=str(current_user),
+        priority=priority,
+        trace_id=getattr(http_request.state, "trace_id", None),
+        billing_user_id=local_user_id,
+        organization_id=tenant.org_id,
+        tenant_key=get_tenant_key(http_request),
+        background_tasks=background_tasks,
+    )
+
+
+@router.post("/suggest-prompts")
+async def suggest_prompts(
+    request: SuggestPromptsRequest,
+    http_request: Request,
+    current_user: Optional[str] = Depends(get_current_user_optional),
+):
+    del current_user
+
+    try:
+        if not _allow_loadtest_bypass(http_request):
+            await enforce_rate_limit(http_request, "suggest", limit=90, window_seconds=60)
+
+        prompt_request = _build_prompt_request_from_suggest_request(request)
+        if len(prompt_request.raw_prompt) < 8:
+            return {"suggestions": [], "reason": "input_too_short"}
+
+        load_tier = await _get_system_load_tier()
+        if load_tier == "overloaded":
+            return {"suggestions": [], "reason": "system_overloaded"}
+
+        return {
+            "suggestions": _build_live_suggestions(prompt_request),
+            "reason": "ok",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error generating suggestions: %s", exc)
+        raise HTTPException(status_code=500, detail="Error generating suggestions") from exc

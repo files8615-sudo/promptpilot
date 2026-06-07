@@ -1,0 +1,35 @@
+---
+# CronJob for periodic DB ledger reconciliation / backups
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ledger-reconciliation
+  namespace: ai-saas
+spec:
+  schedule: "0 2 * * *" # Daily at 2 AM
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: ledger-reconciliation
+        spec:
+          serviceAccountName: api-service
+          restartPolicy: OnFailure
+          containers:
+            - name: reconciler
+              image: ghcr.io/your-org/worker-service:latest
+              command: ["python", "-m", "scripts.reconcile_ledger"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+              env:
+                - name: ENVIRONMENT
+                  valueFrom:
+                    configMapKeyRef:
+                      name: ai-saas-config
+                      key: environment

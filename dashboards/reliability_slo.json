@@ -1,0 +1,43 @@
+{
+  "title": "SLO & Reliability Dashboard",
+  "uid": "reliability-slo",
+  "tags": ["slo", "reliability", "sre"],
+  "refresh": "1m",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "SLOs Meeting Target",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{"expr": "count(ai_slo_compliant == 1)", "legendFormat": "Compliant"}]
+    },
+    {
+      "id": 2, "type": "gauge", "title": "Error Budget Remaining (Wallet Correctness)",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{"expr": "ai_error_budget_remaining_pct{slo='wallet_correctness'}"}],
+      "fieldConfig": { "defaults": { "min": 0, "max": 100, "unit": "percent",
+        "thresholds": { "steps": [
+          {"color": "red", "value": 0},
+          {"color": "yellow", "value": 25},
+          {"color": "green", "value": 50}
+        ]}
+      }}
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "SLO Burn Rate (1h vs 6h)",
+      "gridPos": { "x": 0, "y": 4, "w": 24, "h": 8 },
+      "targets": [
+        {"expr": "ai_slo_burn_rate_1h", "legendFormat": "1h {{slo_name}}"},
+        {"expr": "ai_slo_burn_rate_6h", "legendFormat": "6h {{slo_name}}"}
+      ]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "WebSocket Latency P99",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "targets": [{"expr": "histogram_quantile(0.99, sum(rate(ws_message_latency_ms_bucket[5m])) by (le))", "legendFormat": "WS P99 ms"}]
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Billing Queue Depth",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "targets": [{"expr": "billing_event_bus_pending_messages", "legendFormat": "Queue depth"}]
+    }
+  ]
+}

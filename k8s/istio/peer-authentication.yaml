@@ -1,0 +1,41 @@
+# Istio PeerAuthentication: Enforce strict mTLS across the entire namespace
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default-strict-mtls
+  namespace: universal-ai
+spec:
+  # STRICT: All inter-pod traffic MUST use mTLS
+  # Plaintext connections are rejected
+  mtls:
+    mode: STRICT
+---
+# AuthorizationPolicy: Allow only traffic from known service accounts
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: ai-runtime-governance-allow
+  namespace: universal-ai
+spec:
+  selector:
+    matchLabels:
+      app: api
+  action: ALLOW
+  rules:
+    # Ingress gateway traffic
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+    # Inter-service traffic within namespace
+    - from:
+        - source:
+            namespaces: ["universal-ai"]
+    # Prometheus scraping from monitoring namespace
+    - from:
+        - source:
+            principals: ["cluster.local/ns/monitoring/sa/prometheus"]
+      to:
+        - operation:
+            paths: ["/metrics"]
+            methods: ["GET"]

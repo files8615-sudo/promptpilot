@@ -1,0 +1,252 @@
+"""
+Postmortem Generator — Auto-creates structured postmortem documents
+from incident metadata and writes them to the runbooks/postmortems/ directory.
+
+Follows the standard 5-whys / blameless postmortem format used by
+Google SRE, PagerDuty, and Atlassian.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+logger = logging.getLogger(__name__)
+
+POSTMORTEM_DIR = Path(os.getenv("POSTMORTEM_DIR", "runbooks/postmortems"))
+
+
+# ── Data classes ──────────────────────────────────────────────────────────────
+
+
+@dataclass
+class TimelineEntry:
+    timestamp: str          # ISO 8601
+    description: str
+    actor: Optional[str] = None   # who took action / what system triggered it
+
+
+@dataclass
+class ActionItem:
+    description: str
+    owner: str
+    due_date: str           # ISO 8601 date
+    priority: str           # 'P0' | 'P1' | 'P2' | 'P3'
+    type: str               # 'prevent' | 'detect' | 'mitigate' | 'process'
+    completed: bool = False
+
+
+@dataclass
+class IncidentMeta:
+    incident_id: str
+    title: str
+    severity: str           # 'SEV-1' | 'SEV-2' etc
+    detected_at: str        # ISO 8601
+    resolved_at: Optional[str]
+    duration_minutes: Optional[float]
+    affected_services: List[str]
+    affected_tenants: Optional[int]   # count of affected tenants
+    customer_impact: str
+    detection_method: str   # 'automated_alert' | 'customer_report' | 'synthetic_monitor'
+    timeline: List[TimelineEntry] = field(default_factory=list)
+    root_cause: str = "TBD — Investigation in progress"
+    contributing_factors: List[str] = field(default_factory=list)
+    resolution_summary: str = "TBD"
+    action_items: List[ActionItem] = field(default_factory=list)
+    author: str = "on-call-engineer"
+
+
+# ── Postmortem Generator ───────────────────────────────────────────────────────
+
+
+class PostmortemGenerator:
+    """
+    Generates structured postmortem markdown documents from incident metadata.
+
+    Usage:
+        gen = PostmortemGenerator()
+        meta = IncidentMeta(...)
+        path = await gen.generate(meta)
+    """
+
+    def __init__(self, output_dir: Optional[Path] = None):
+        self._dir = output_dir or POSTMORTEM_DIR
+
+    def _format_duration(self, minutes: Optional[float]) -> str:
+        if minutes is None:
+            return "TBD"
+        h = int(minutes // 60)
+        m = int(minutes % 60)
+        if h:
+            return f"{h}h {m}m"
+        return f"{m} minutes"
+
+    def _render_markdown(self, meta: IncidentMeta) -> str:
+        """Render the postmortem as a markdown document."""
+        timeline_rows = "\n".join(
+            f"| {t.timestamp} | {t.description} | {t.actor or '—'} |"
+            for t in meta.timeline
+        ) or "| — | Populate during investigation | — |"
+
+        contributing = "\n".join(f"- {f}" for f in meta.contributing_factors) or "- TBD"
+
+        action_rows = "\n".join(
+            f"| {a.priority} | {a.description} | {a.owner} | {a.due_date} "
+            f"| {a.type} | {'✅' if a.completed else '⬜'} |"
+            for a in meta.action_items
+        ) or "| P1 | Add specific action items | Owner | YYYY-MM-DD | prevent | ⬜ |"
+
+        return f"""# Postmortem — {meta.title}
+
+**Incident ID:** `{meta.incident_id}`
+**Severity:** {meta.severity}
+**Status:** {'Resolved' if meta.resolved_at else 'Ongoing'}
+**Author:** {meta.author}
+**Generated:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}
+
+---
+
+## Summary
+
+| Field | Value |
+|-------|-------|
+| Detected At | {meta.detected_at} |
+| Resolved At | {meta.resolved_at or 'TBD'} |
+| Duration | {self._format_duration(meta.duration_minutes)} |
+| Severity | {meta.severity} |
+| Affected Services | {', '.join(meta.affected_services) or 'TBD'} |
+| Affected Tenants | {meta.affected_tenants or 'TBD'} |
+| Detection Method | {meta.detection_method} |
+
+## Customer Impact
+
+{meta.customer_impact}
+
+## Root Cause
+
+{meta.root_cause}
+
+## Contributing Factors
+
+{contributing}
+
+## Timeline
+
+| Time (UTC) | Event | Actor |
+|------------|-------|-------|
+{timeline_rows}
+
+## Resolution
+
+{meta.resolution_summary}
+
+## Action Items
+
+| Priority | Description | Owner | Due Date | Type | Done |
+|----------|-------------|-------|----------|------|------|
+{action_rows}
+
+## Lessons Learned
+
+### What went well?
+- *(Populate during retrospective)*
+
+### What could have gone better?
+- *(Populate during retrospective)*
+
+### Where were we lucky?
+- *(Identify near-misses and luck-dependent outcomes)*
+
+---
+
+## Prevention Checklist
+
+- [ ] Has the root cause been addressed by an action item?
+- [ ] Has a monitoring gap been identified and closed?
+- [ ] Has the runbook been updated?
+- [ ] Has this been communicated to affected customers?
+- [ ] Has a follow-up review been scheduled?
+
+---
+
+*This postmortem was auto-generated by `services/reliability/postmortem.py`. Edit and complete before publishing.*
+*Follow the blameless postmortem culture: focus on systems and processes, not individuals.*
+"""
+
+    async def generate(self, meta: IncidentMeta) -> Path:
+        """
+        Generate the postmortem document and write it to disk.
+        Returns the path to the created file.
+        """
+        self._dir.mkdir(parents=True, exist_ok=True)
+
+        date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+        filename = f"{date_str}-{meta.incident_id}.md"
+        filepath = self._dir / filename
+
+        content = self._render_markdown(meta)
+
+        filepath.write_text(content, encoding="utf-8")
+        logger.info(
+            "POSTMORTEM_GENERATED incident_id=%s severity=%s path=%s",
+            meta.incident_id, meta.severity, filepath,
+        )
+        return filepath
+
+    async def generate_from_alert(
+        self,
+        incident_id: str,
+        title: str,
+        severity: str,
+        affected_services: List[str],
+        customer_impact: str,
+        detection_method: str = "automated_alert",
+    ) -> Path:
+        """
+        Convenience method to generate a postmortem from just alert metadata.
+        The result will be a draft with many fields marked as TBD.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        meta = IncidentMeta(
+            incident_id=incident_id,
+            title=title,
+            severity=severity,
+            detected_at=now,
+            resolved_at=None,
+            duration_minutes=None,
+            affected_services=affected_services,
+            affected_tenants=None,
+            customer_impact=customer_impact,
+            detection_method=detection_method,
+            timeline=[
+                TimelineEntry(timestamp=now, description="Incident detected", actor="automated_alert"),
+            ],
+            root_cause="TBD — Investigation in progress",
+            contributing_factors=[],
+            resolution_summary="TBD — Incident ongoing or recently resolved",
+            action_items=[
+                ActionItem(
+                    description="Identify and fix root cause",
+                    owner="on-call-engineer",
+                    due_date=datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+                    priority="P0",
+                    type="prevent",
+                ),
+            ],
+        )
+        return await self.generate(meta)
+
+
+# ── Singleton ──────────────────────────────────────────────────────────────────
+
+_generator_instance: Optional[PostmortemGenerator] = None
+
+
+def get_postmortem_generator() -> PostmortemGenerator:
+    global _generator_instance
+    if _generator_instance is None:
+        _generator_instance = PostmortemGenerator()
+    return _generator_instance

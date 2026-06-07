@@ -225,7 +225,9 @@ class CapabilityBroker:
             "tenant_id": token.tenant_id,
         }, sort_keys=True)
         return hmac.new(
-            _BROKER_SECRET.encode() or b"insecure-dev-key",
+            _BROKER_SECRET.encode() if _BROKER_SECRET else (_ for _ in ()).throw(
+                RuntimeError("CAPABILITY_BROKER_SECRET not set — refusing to sign capability token.")
+            ),
             payload.encode(),
             hashlib.sha256,
         ).hexdigest()

@@ -1,0 +1,406 @@
+groups:
+  # ════════════════════════════════════════════════════════════════
+  # 1. BILLING & WALLET
+  # ════════════════════════════════════════════════════════════════
+  - name: billing_alerts
+    interval: 30s
+    rules:
+
+      - alert: WalletReconciliationDrift
+        expr: |
+          sum(billing_reconciliation_drift_usd_sum) > 1.0
+        for: 2m
+        labels:
+          severity: critical
+          team: billing
+        annotations:
+          summary: "Wallet reconciliation drift > $1 USD"
+          description: |
+            Cumulative reconciliation drift is {{ $value | printf "%.4f" }} USD.
+            This indicates the ledger and wallet are out of sync.
+            Runbook: https://wiki/billing/reconciliation-drift
+          dashboard: "https://grafana/d/pp-billing-wallet"
+
+      - alert: BillingWorkerStall
+        expr: |
+          histogram_quantile(0.99, rate(billing_worker_lag_seconds_bucket[5m])) > 120
+        for: 3m
+        labels:
+          severity: critical
+          team: billing
+        annotations:
+          summary: "Billing worker p99 lag > 120s"
+          description: |
+            Billing event processing lag is {{ $value | printf "%.1f" }}s.
+            Worker may be stalled or Redis Streams consumer is dead.
+            Runbook: https://wiki/billing/worker-stall
+
+      - alert: BillingWorkerLagHigh
+        expr: |
+          histogram_quantile(0.95, rate(billing_worker_lag_seconds_bucket[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+          team: billing
+        annotations:
+          summary: "Billing worker p95 lag > 30s"
+          description: "Billing processing is slow. Check Redis Streams consumer group lag."
+
+      - alert: OrphanedReservationsSpike
+        expr: |
+          increase(reservation_orphan_total[10m]) > 10
+        for: 0m
+        labels:
+          severity: warning
+          team: billing
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} orphaned reservations in 10 minutes"
+          description: |
+            High rate of wallet reservations expiring without release.
+            This may indicate inference workers crashing mid-request.
+
+      - alert: DLQEventsSpike
+        expr: |
+          increase(redis_dlq_events_total[5m]) > 5
+        for: 0m
+        labels:
+          severity: warning
+          team: billing
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} DLQ events in 5 minutes"
+          description: "Events accumulating in dead-letter queue. Manual review required."
+
+  # ════════════════════════════════════════════════════════════════
+  # 2. WEBSOCKET
+  # ════════════════════════════════════════════════════════════════
+  - name: websocket_alerts
+    interval: 15s
+    rules:
+
+      - alert: WebSocketReconnectStorm
+        expr: |
+          sum(rate(ws_reconnects_total[5m])) * 300 > 50
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "WebSocket reconnect storm: {{ $value | printf \"%.0f\" }} reconnects/5m"
+          description: |
+            Abnormally high reconnect rate detected.
+            Possible causes: backend restart, auth expiry, network partition.
+            Runbook: https://wiki/websocket/reconnect-storm
+
+      - alert: WebSocketDesync
+        expr: |
+          ws_active_connections > 0
+          and
+          rate(ws_messages_total[2m]) == 0
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Active WebSocket connections with zero message traffic"
+          description: |
+            {{ $value }} connections active but no messages exchanged for 2m.
+            Possible zombie connections or silent desync.
+
+      - alert: WebSocketErrorRateHigh
+        expr: |
+          100 * rate(ws_errors_total[5m]) / clamp_min(rate(ws_messages_total[5m]), 1) > 5
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "WebSocket error rate {{ $value | printf \"%.1f\" }}%"
+          description: "WebSocket error rate is elevated. Check close codes and logs."
+
+  # ════════════════════════════════════════════════════════════════
+  # 3. LLM PROVIDER
+  # ════════════════════════════════════════════════════════════════
+  - name: provider_alerts
+    interval: 30s
+    rules:
+
+      - alert: ProviderLatencySpike
+        expr: |
+          histogram_quantile(0.99, rate(llm_latency_ms_bucket[5m])) by (provider) > 8000
+        for: 3m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "Provider {{ $labels.provider }} p99 latency {{ $value | printf \"%.0f\" }}ms"
+          description: |
+            LLM provider latency spike detected. Auto-routing may shift traffic.
+            Check provider status page and circuit-breaker state.
+
+      - alert: ProviderErrorRateHigh
+        expr: |
+          100 * rate(llm_errors_total[5m]) / clamp_min(rate(llm_requests_total[5m]), 1) by (provider) > 10
+        for: 2m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "Provider {{ $labels.provider }} error rate {{ $value | printf \"%.1f\" }}%"
+          description: |
+            High error rate from LLM provider {{ $labels.provider }}.
+            Fallback routing should activate. Verify circuit-breaker state.
+            Runbook: https://wiki/llm/provider-failure
+
+      - alert: LLMFallbackRateHigh
+        expr: |
+          100 * rate(llm_fallback_total[5m]) / clamp_min(rate(llm_requests_total[5m]), 1) > 15
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "LLM fallback rate {{ $value | printf \"%.1f\" }}%"
+          description: "Primary provider frequently unavailable. Review routing config."
+
+      - alert: LLMMarginBelowThreshold
+        expr: |
+          rate(llm_margin_pct_sum[10m]) / clamp_min(rate(llm_margin_pct_count[10m]), 1) < 50
+        for: 10m
+        labels:
+          severity: warning
+          team: finance
+        annotations:
+          summary: "LLM routing margin {{ $value | printf \"%.1f\" }}% (below 50% threshold)"
+          description: "Profit margin below target. Routing may be biased toward expensive providers."
+
+  # ════════════════════════════════════════════════════════════════
+  # 4. REDIS STREAMS / QUEUE LAG
+  # ════════════════════════════════════════════════════════════════
+  - name: queue_alerts
+    interval: 30s
+    rules:
+
+      - alert: RedisStreamLagHigh
+        expr: |
+          redis_stream_consumer_lag > 1000
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Stream {{ $labels.stream }} lag: {{ $value | printf \"%.0f\" }} messages"
+          description: |
+            Consumer group {{ $labels.group }} on stream {{ $labels.stream }} is lagging.
+            Possible worker slowdown or crash.
+
+      - alert: RedisStreamLagCritical
+        expr: |
+          redis_stream_consumer_lag > 5000
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "CRITICAL: Stream {{ $labels.stream }} lag {{ $value | printf \"%.0f\" }}"
+          description: |
+            Severe queue buildup. Billing/wallet events may be delayed.
+            Runbook: https://wiki/redis/stream-lag-critical
+
+      - alert: QueueLagGrowthRate
+        expr: |
+          deriv(redis_stream_consumer_lag[5m]) > 50
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Queue lag growing at {{ $value | printf \"%.0f\" }} msgs/s"
+          description: "Consumer is not keeping up with event production rate."
+
+  # ════════════════════════════════════════════════════════════════
+  # 5. EXTENSION
+  # ════════════════════════════════════════════════════════════════
+  - name: extension_alerts
+    interval: 60s
+    rules:
+
+      - alert: ExtensionAuthFailureSpike
+        expr: |
+          sum(rate(extension_auth_failures_total[5m])) by (ext_type) * 300 > 20
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "{{ $labels.ext_type }} auth failures: {{ $value | printf \"%.0f\" }}/5m"
+          description: |
+            Spike in extension auth failures. Possible token expiry issue,
+            Supabase session rotation problem, or backend auth regression.
+
+      - alert: ExtensionReconnectStorm
+        expr: |
+          sum(rate(extension_events_total{event='ws_reconnect'}[5m])) * 300 > 30
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Extension WS reconnect storm: {{ $value | printf \"%.0f\" }}/5m"
+          description: "High rate of extension WebSocket reconnects. Check token refresh logic."
+
+  # ════════════════════════════════════════════════════════════════
+  # 6. SEMANTIC CACHE
+  # ════════════════════════════════════════════════════════════════
+  - name: cache_alerts
+    interval: 60s
+    rules:
+
+      - alert: CacheDegradation
+        expr: |
+          100 * rate(cache_hits_total[10m]) / clamp_min(rate(cache_hits_total[10m]) + rate(cache_misses_total[10m]), 1) < 30
+        for: 10m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Cache hit rate {{ $value | printf \"%.1f\" }}% (below 30%)"
+          description: |
+            Semantic cache hit rate has degraded significantly.
+            This increases LLM costs and latency. Check Redis memory and TTL config.
+
+      - alert: CacheEvictionSpike
+        expr: |
+          rate(cache_evictions_total[5m]) * 300 > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Cache evictions: {{ $value | printf \"%.0f\" }}/5m"
+          description: "High cache eviction rate. Redis may be memory-constrained."
+
+  # ════════════════════════════════════════════════════════════════
+  # 7. REPLAY ANOMALIES
+  # ════════════════════════════════════════════════════════════════
+  - name: replay_alerts
+    interval: 60s
+    rules:
+
+      - alert: ReplayAnomalyDetected
+        expr: |
+          increase(replay_anomalies_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} replay anomalies detected in 10 minutes"
+          description: |
+            Audit log replay detected inconsistencies.
+            This may indicate ledger tampering or data corruption.
+            IMMEDIATE investigation required.
+            Runbook: https://wiki/security/replay-anomaly
+
+  # ════════════════════════════════════════════════════════════════
+  # 8. AI BEHAVIOR + ANOMALY DETECTION
+  # ════════════════════════════════════════════════════════════════
+  - name: ai_behavior_alerts
+    interval: 30s
+    rules:
+
+      - alert: AIAnomalyScoreHigh
+        expr: |
+          ai_anomaly_score > 3
+        for: 5m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "AI anomaly score high: {{ $value | printf \"%.2f\" }}"
+          description: |
+            Runtime anomaly detector has elevated score across queue, websocket, routing, or feedback metrics.
+            Inspect the anomaly dashboard and recent lineage events.
+
+      - alert: AIAnomalyEventsSpike
+        expr: |
+          increase(ai_anomaly_events_total[10m]) > 3
+        for: 0m
+        labels:
+          severity: critical
+          team: ai
+        annotations:
+          summary: "AI anomaly spike: {{ $value | printf \"%.0f\" }} events in 10m"
+          description: "Multiple anomalies detected in the AI runtime control plane. Check provider routing, queue lag, and websocket health."
+
+      - alert: AIPolicyViolationsSpike
+        expr: |
+          increase(ai_policy_violations_total[10m]) > 5
+        for: 2m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "AI policy violations spiking"
+          description: "Prompt or response compliance is degrading. Review governance decisions and safety interventions."
+
+      - alert: AIBehaviorQualityDrop
+        expr: |
+          histogram_quantile(0.50, rate(ai_behavior_quality_score_bucket[10m])) < 7
+        for: 10m
+        labels:
+          severity: warning
+          team: ai
+        annotations:
+          summary: "Behavior quality median below target"
+          description: "Median prompt/output quality is below target. Inspect prompt optimization, routing, and feedback loops."
+
+  # ════════════════════════════════════════════════════════════════
+  # 9. HTTP SLOs
+  # ════════════════════════════════════════════════════════════════
+  - name: slo_alerts
+    interval: 30s
+    rules:
+
+      - alert: ErrorBudgetBurnRateFast
+        expr: |
+          (
+            rate(http_requests_total{status_code=~'5..'}[1h]) /
+            clamp_min(rate(http_requests_total[1h]), 1)
+          ) > 14.4 * 0.001
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+          slo: "99.9"
+        annotations:
+          summary: "Fast error-budget burn rate (14.4x)"
+          description: |
+            Burning error budget 14.4x faster than sustainable.
+            At this rate the monthly SLO will be exhausted in 1 hour.
+            Runbook: https://wiki/slo/burn-rate
+
+      - alert: ErrorBudgetBurnRateSlow
+        expr: |
+          (
+            rate(http_requests_total{status_code=~'5..'}[6h]) /
+            clamp_min(rate(http_requests_total[6h]), 1)
+          ) > 6 * 0.001
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+          slo: "99.9"
+        annotations:
+          summary: "Slow error-budget burn rate (6x)"
+          description: "Error budget burn at 6x. Monthly budget will exhaust in ~5 days if sustained."
+
+      - alert: P99LatencyBreached
+        expr: |
+          histogram_quantile(0.99, rate(http_request_latency_ms_bucket[5m])) > 2000
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "API P99 latency {{ $value | printf \"%.0f\" }}ms (SLO: 2000ms)"
+          description: "Latency SLO breach. Investigate slow routes and DB query performance."

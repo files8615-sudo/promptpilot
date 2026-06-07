@@ -1,0 +1,106 @@
+# OpenTelemetry Collector Configuration
+# Production-grade pipeline: OTLP receiver → Batch processor → Tempo + Prometheus + Loki
+# Deploy as DaemonSet (one collector per node) for efficient local data collection.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+        cors:
+          allowed_origins: ["*"]
+
+  # Pull Prometheus metrics from FastAPI app
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'ai-runtime-governance'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['api:8000']
+          metrics_path: '/metrics'
+
+processors:
+  # Memory protection: drop data if collector uses > 400 MiB
+  memory_limiter:
+    limit_mib: 400
+    spike_limit_mib: 100
+    check_interval: 5s
+
+  # Batch for efficiency
+  batch:
+    timeout: 5s
+    send_batch_size: 10000
+    send_batch_max_size: 15000
+
+  # Enrich all signals with collector version
+  resource:
+    attributes:
+      - key: collector.version
+        value: "0.98.0"
+        action: upsert
+
+  # Auto-detect environment attributes
+  resourcedetection:
+    detectors: [env, system]
+    timeout: 2s
+
+exporters:
+  # Traces → Grafana Tempo
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+  # Metrics → Prometheus remote write
+  prometheusremotewrite:
+    endpoint: "http://prometheus:9090/api/v1/write"
+    tls:
+      insecure: true
+
+  # Logs → Loki
+  loki:
+    endpoint: "http://loki:3100/loki/api/v1/push"
+    tls:
+      insecure: true
+
+  # Debug logging (reduce verbosity in production)
+  logging:
+    verbosity: basic
+    sampling_initial: 5
+    sampling_thereafter: 200
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  pprof:
+    endpoint: 0.0.0.0:1777
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+service:
+  extensions: [health_check, pprof, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, resourcedetection, batch]
+      exporters: [otlp/tempo]
+
+    metrics:
+      receivers: [otlp, prometheus]
+      processors: [memory_limiter, resource, resourcedetection, batch]
+      exporters: [prometheusremotewrite]
+
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [loki]
+
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: basic
+      address: 0.0.0.0:8888

@@ -1,0 +1,405 @@
+name: Canary Deploy + Auto-Rollback
+
+# ────────────────────────────────────────────────────────────────
+# Replaces the simple "kubectl apply" in deploy.yml.
+# Triggered on push to main (after tests pass).
+#
+# Flow:
+#   build → deploy-canary-5pct → observe-stage-1
+#        → advance-25pct → observe-stage-2
+#        → advance-50pct → observe-stage-3
+#        → promote-100pct
+#
+# At every observe stage, canary_rollback_controller.py queries
+# Prometheus. Error rate > 1% → automatic rollback, pipeline fails.
+# ────────────────────────────────────────────────────────────────
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_rollback:
+        description: "Manually trigger rollback of current canary"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+  deployments: write
+  pull-requests: write
+
+env:
+  PROJECT_ID:      ${{ secrets.GCP_PROJECT_ID }}
+  REGION:          us-central1
+  CLUSTER_NAME:    prompt-intel-production
+  REGISTRY:        gcr.io/${{ secrets.GCP_PROJECT_ID }}
+  NAMESPACE:       prompt-intel
+  PROMETHEUS_URL:  ${{ vars.PROMETHEUS_URL || 'http://prometheus.monitoring.svc:9090' }}
+
+jobs:
+  # ── 0. Manual Emergency Rollback ─────────────────────────────
+  emergency-rollback:
+    name: Emergency Rollback
+    if: inputs.force_rollback == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+      - name: Route 100% to stable immediately
+        run: |
+          kubectl patch virtualservice prompt-api-canary-vs \
+            -n $NAMESPACE --type=merge --patch='
+            {"spec":{"http":[
+              {"match":[{"headers":{"x-canary":{"exact":"true"}}}],
+               "route":[{"destination":{"host":"prompt-api-canary","port":{"number":8000}},"weight":100}]},
+              {"route":[
+                {"destination":{"host":"prompt-api-stable","port":{"number":8000}},"weight":100},
+                {"destination":{"host":"prompt-api-canary","port":{"number":8000}},"weight":0}
+              ]}
+            ]}}'
+          kubectl delete deployment prompt-api-canary -n $NAMESPACE --ignore-not-found=true
+          echo "✅ Emergency rollback complete"
+
+  # ── 1. Build + Push ────────────────────────────────────────────
+  build:
+    name: Build Image
+    if: inputs.force_rollback != true
+    runs-on: ubuntu-latest
+    outputs:
+      canary_tag: ${{ steps.tag.outputs.canary_tag }}
+      stable_tag: ${{ steps.stable.outputs.stable_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker --quiet
+
+      - id: tag
+        run: echo "canary_tag=sha-${GITHUB_SHA::8}" >> $GITHUB_OUTPUT
+
+      - id: stable
+        name: Get current stable image tag
+        uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - id: stable_tag
+        name: Resolve current stable tag
+        run: |
+          TAG=$(kubectl get deployment prompt-api-stable \
+            -n $NAMESPACE \
+            -o jsonpath='{.spec.template.spec.containers[0].image}' \
+            2>/dev/null | sed 's/.*://' || echo "latest")
+          echo "stable_tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Build & push canary API image
+        run: |
+          docker build \
+            -t $REGISTRY/api:${{ steps.tag.outputs.canary_tag }} \
+            -f Dockerfile .
+          docker push $REGISTRY/api:${{ steps.tag.outputs.canary_tag }}
+
+      - name: Build & push canary worker image
+        run: |
+          docker build \
+            -t $REGISTRY/worker:${{ steps.tag.outputs.canary_tag }} \
+            -f Dockerfile.worker .
+          docker push $REGISTRY/worker:${{ steps.tag.outputs.canary_tag }}
+
+  # ── 2. Deploy Canary at 5% ─────────────────────────────────────
+  deploy-canary:
+    name: Deploy Canary (5%)
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: canary-5pct
+      url: https://api.promptintel.io
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - name: Apply canary manifests
+        env:
+          CANARY_TAG: ${{ needs.build.outputs.canary_tag }}
+        run: |
+          sed \
+            -e "s|CANARY_TAG|$CANARY_TAG|g" \
+            -e "s|PROJECT_ID|$PROJECT_ID|g" \
+            k8s/canary/canary-deployment.yaml | \
+          kubectl apply -f -
+
+      - name: Wait for canary pod readiness
+        run: |
+          kubectl rollout status deployment/prompt-api-canary \
+            -n $NAMESPACE --timeout=180s
+
+      - name: Annotate deployment start
+        run: |
+          kubectl annotate deployment prompt-api-canary \
+            -n $NAMESPACE \
+            canary.prompt-intel/started-at="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            canary.prompt-intel/image-tag="${{ needs.build.outputs.canary_tag }}" \
+            --overwrite
+
+      - name: Post canary start comment to last PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prs = await github.rest.pulls.list({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'closed', sort: 'updated', direction: 'desc', per_page: 1
+            });
+            if (!prs.data.length) return;
+            const pr = prs.data[0];
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo,
+              issue_number: pr.number,
+              body: `## 🐤 Canary Deployment Started\n\n` +
+                    `| | |\n|---|---|\n` +
+                    `| **Tag** | \`${{ needs.build.outputs.canary_tag }}\` |\n` +
+                    `| **Stage** | 5% of live traffic |\n` +
+                    `| **Auto-rollback** | error rate > 1% |\n\n` +
+                    `Pipeline will automatically promote or rollback. No action needed.`
+            });
+
+  # ── 3. Observe Stage 1 (5%, 5 min) ────────────────────────────
+  observe-stage-1:
+    name: Observe Stage 1 — 5% for 5 min
+    needs: [build, deploy-canary]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install httpx
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - name: Port-forward Prometheus
+        run: |
+          kubectl port-forward svc/prometheus-operated 9090:9090 \
+            -n monitoring &
+          echo $! > /tmp/pf_pid
+          sleep 5
+          echo "Prometheus port-forward ready"
+
+      - name: Run rollback controller — Stage 1
+        env:
+          PROMETHEUS_URL: http://localhost:9090
+          CANARY_ERROR_RATE_MAX: "0.01"
+          CANARY_LATENCY_RATIO_MAX: "2.0"
+        run: |
+          python scripts/canary_rollback_controller.py \
+            --stage 1 \
+            --canary-tag "${{ needs.build.outputs.canary_tag }}" \
+            --stable-tag "${{ needs.build.outputs.stable_tag }}" \
+            --namespace   $NAMESPACE \
+            --observation-minutes 5
+
+      - name: Cleanup port-forward
+        if: always()
+        run: kill $(cat /tmp/pf_pid) 2>/dev/null || true
+
+  # ── 4. Advance to 25% ──────────────────────────────────────────
+  advance-25pct:
+    name: Advance to 25%
+    needs: [build, observe-stage-1]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install httpx
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - name: Scale canary replicas for 25% traffic
+        run: kubectl scale deployment prompt-api-canary --replicas=2 -n $NAMESPACE
+
+      - name: Port-forward Prometheus
+        run: |
+          kubectl port-forward svc/prometheus-operated 9090:9090 -n monitoring &
+          echo $! > /tmp/pf_pid; sleep 5
+
+      - name: Run rollback controller — Stage 2
+        env:
+          PROMETHEUS_URL: http://localhost:9090
+        run: |
+          python scripts/canary_rollback_controller.py \
+            --stage 2 \
+            --canary-tag "${{ needs.build.outputs.canary_tag }}" \
+            --stable-tag "${{ needs.build.outputs.stable_tag }}" \
+            --namespace   $NAMESPACE \
+            --observation-minutes 10
+
+      - if: always()
+        run: kill $(cat /tmp/pf_pid) 2>/dev/null || true
+
+  # ── 5. Advance to 50% ──────────────────────────────────────────
+  advance-50pct:
+    name: Advance to 50%
+    needs: [build, advance-25pct]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install httpx
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - name: Scale canary to 3 replicas (50/50)
+        run: kubectl scale deployment prompt-api-canary --replicas=3 -n $NAMESPACE
+
+      - name: Port-forward Prometheus
+        run: |
+          kubectl port-forward svc/prometheus-operated 9090:9090 -n monitoring &
+          echo $! > /tmp/pf_pid; sleep 5
+
+      - name: Run rollback controller — Stage 3
+        env:
+          PROMETHEUS_URL: http://localhost:9090
+        run: |
+          python scripts/canary_rollback_controller.py \
+            --stage 3 \
+            --canary-tag "${{ needs.build.outputs.canary_tag }}" \
+            --stable-tag "${{ needs.build.outputs.stable_tag }}" \
+            --namespace   $NAMESPACE \
+            --observation-minutes 10
+
+      - if: always()
+        run: kill $(cat /tmp/pf_pid) 2>/dev/null || true
+
+  # ── 6. Promote to 100% (Stable) ───────────────────────────────
+  promote:
+    name: Promote Canary → Stable (100%)
+    needs: [build, advance-50pct]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://api.promptintel.io
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: pip install httpx
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location:     ${{ env.REGION }}
+
+      - name: Port-forward Prometheus
+        run: |
+          kubectl port-forward svc/prometheus-operated 9090:9090 -n monitoring &
+          echo $! > /tmp/pf_pid; sleep 5
+
+      - name: Run rollback controller — Stage 4 (promote)
+        env:
+          PROMETHEUS_URL: http://localhost:9090
+        run: |
+          python scripts/canary_rollback_controller.py \
+            --stage 4 \
+            --canary-tag "${{ needs.build.outputs.canary_tag }}" \
+            --stable-tag "${{ needs.build.outputs.stable_tag }}" \
+            --namespace   $NAMESPACE \
+            --observation-minutes 10
+
+      - if: always()
+        run: kill $(cat /tmp/pf_pid) 2>/dev/null || true
+
+      - name: Create GitHub Release
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.createRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag_name: `deploy-${{ needs.build.outputs.canary_tag }}`,
+              name: `Production: ${{ needs.build.outputs.canary_tag }}`,
+              body: `✅ Canary promoted to stable after passing all 4 stages.\n\n` +
+                    `- **5%** → Stage 1 passed (5 min observation)\n` +
+                    `- **25%** → Stage 2 passed (10 min)\n` +
+                    `- **50%** → Stage 3 passed (10 min)\n` +
+                    `- **100%** → Stage 4 passed — fully promoted\n\n` +
+                    `Automated rollback controller: no errors exceeded 1% threshold.`,
+              draft: false,
+              prerelease: false,
+            });
+
+  # ── 7. Notify on any failure ───────────────────────────────────
+  notify-failure:
+    name: Notify Canary Failure
+    needs: [observe-stage-1, advance-25pct, advance-50pct, promote]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const failed = [
+              { job: 'observe-stage-1', result: '${{ needs.observe-stage-1.result }}' },
+              { job: 'advance-25pct',   result: '${{ needs.advance-25pct.result }}'   },
+              { job: 'advance-50pct',   result: '${{ needs.advance-50pct.result }}'   },
+              { job: 'promote',         result: '${{ needs.promote.result }}'          },
+            ].filter(j => j.result === 'failure');
+
+            const stage = failed[0]?.job || 'unknown';
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: `🚨 Canary Rollback: ${{ needs.build.outputs.canary_tag }} failed at ${stage}`,
+              body: `## Auto-Rollback Executed\n\n` +
+                    `Canary \`${{ needs.build.outputs.canary_tag }}\` was **automatically rolled back** ` +
+                    `at stage **${stage}** because the error rate exceeded 1%.\n\n` +
+                    `Production is stable on \`${{ needs.build.outputs.stable_tag }}\`.\n\n` +
+                    `**Action required**: investigate the commit and fix before re-deploying.\n\n` +
+                    `[View pipeline run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})`,
+              labels: ['canary-rollback', 'deploy-failure', 'P1'],
+            });

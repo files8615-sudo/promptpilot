@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: governance-service
+  namespace: ai-runtime
+  labels:
+    app: governance-service
+    tier: control-plane
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: governance-service
+  template:
+    metadata:
+      labels:
+        app: governance-service
+        tier: control-plane
+      annotations:
+        sidecar.istio.io/inject: "true"
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                - key: app
+                  operator: In
+                  values:
+                  - governance-service
+              topologyKey: "topology.kubernetes.io/zone"
+      containers:
+      - name: governance-service
+        image: enterprise-ai/governance-service:latest
+        ports:
+        - containerPort: 50051
+        env:
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          value: "http://otel-collector.monitoring.svc.cluster.local:4317"
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "1Gi"
+          limits:
+            cpu: "2"
+            memory: "4Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: governance-service
+  namespace: ai-runtime
+spec:
+  selector:
+    app: governance-service
+  ports:
+  - name: grpc
+    port: 50051
+    targetPort: 50051

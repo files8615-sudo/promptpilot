@@ -1,0 +1,246 @@
+.container {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  background: var(--background);
+}
+
+.statusPill {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  transition: all 0.3s ease;
+}
+
+.statusPillDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.statusPillDot.live {
+  background-color: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green);
+}
+
+.statusPillDot.offline {
+  background-color: var(--accent-red);
+  box-shadow: 0 0 8px var(--accent-red);
+}
+
+/* Node Styles */
+.clusterNode {
+  background: linear-gradient(135deg, var(--background) 0%, rgba(20, 20, 25, 0.95) 100%);
+  border-radius: 12px;
+  padding: 14px 18px;
+  min-width: 210px;
+  font-family: var(--font-sans);
+  transition: all 0.3s ease;
+}
+
+.clusterHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.clusterDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.clusterTitle {
+  color: var(--foreground);
+  font-weight: 700;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+}
+
+.clusterRegion {
+  margin-left: auto;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Gauges */
+.gaugeContainer {
+  margin-bottom: 6px;
+}
+
+.gaugeInfo {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.45);
+  margin-bottom: 2px;
+}
+
+.gaugeTrack {
+  height: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.gaugeFill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Stats Row */
+.statsRow {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.statBox {
+  text-align: center;
+}
+
+.statValue {
+  font-size: 11px;
+  color: var(--foreground);
+  font-weight: 700;
+}
+
+.statLabel {
+  font-size: 9px;
+  color: rgba(255, 255, 255, 0.4);
+  font-weight: 500;
+  margin-top: 1px;
+}
+
+/* NATS Node */
+.natsNode {
+  background: #090e1a;
+  border: 1.5px solid var(--accent-blue);
+  border-radius: 8px;
+  padding: 10px 14px;
+  min-width: 130px;
+  text-align: center;
+  box-shadow: 0 0 16px rgba(59, 130, 246, 0.15);
+  transition: all 0.3s ease;
+}
+
+.natsNode:hover {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 20px rgba(6, 182, 212, 0.25);
+}
+
+.natsTitle {
+  font-size: 10px;
+  color: var(--accent-cyan);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.natsRegion {
+  font-size: 9px;
+  color: rgba(255, 255, 255, 0.5);
+  margin-top: 3px;
+  font-weight: 600;
+}
+
+/* Details Panel */
+.detailsPanel {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  background: var(--surface-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 18px;
+  min-width: 240px;
+  font-family: var(--font-sans);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+  animation: slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes slideIn {
+  from { transform: translateX(-12px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 8px;
+}
+
+.panelTitle {
+  color: var(--foreground);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.closeBtn {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.closeBtn:hover {
+  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.panelList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panelItem {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.panelLabel {
+  font-weight: 500;
+}
+
+.panelValue {
+  color: var(--foreground);
+  font-weight: 700;
+}

@@ -1,0 +1,40 @@
+{
+  "title": "Provider Negotiation Intelligence",
+  "uid": "provider-negotiation",
+  "tags": ["provider", "benchmarking", "negotiation"],
+  "refresh": "5m",
+  "panels": [
+    {
+      "id": 1, "type": "table", "title": "Provider Composite Rankings",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 8 },
+      "targets": [{
+        "expr": "sort_desc(sum(rate(ai_provider_cost_usd_total[24h])) by (provider, model))",
+        "instant": true, "legendFormat": "{{provider}}/{{model}}"
+      }]
+    },
+    {
+      "id": 2, "type": "timeseries", "title": "Provider Latency P95 (ms)",
+      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "histogram_quantile(0.95, sum(rate(ai_request_cost_usd_bucket[5m])) by (provider, le))",
+        "legendFormat": "{{provider}}"
+      }]
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Provider Spend Rate (USD/hr)",
+      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "sum(rate(ai_provider_cost_usd_total[5m])) by (provider) * 3600",
+        "legendFormat": "{{provider}}"
+      }]
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "Failover Frequency",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "targets": [{
+        "expr": "sum(rate(ai_routing_downgrade_total[5m])) by (from_model) * 60",
+        "legendFormat": "from {{from_model}}"
+      }]
+    }
+  ]
+}

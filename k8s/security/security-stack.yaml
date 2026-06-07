@@ -1,0 +1,96 @@
+---
+# TASK 1: mTLS Istio PeerAuthentication
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: production
+spec:
+  mtls:
+    mode: STRICT
+---
+# TASK 1: Istio AuthorizationPolicy (Zero Trust)
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: require-mtls
+  namespace: production
+spec:
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/production/sa/api-server", "cluster.local/ns/production/sa/worker"]
+---
+# TASK 3: Falco Rules ConfigMap (eBPF Runtime Detection)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-rules
+  namespace: security
+data:
+  falco_rules.local.yaml: |
+    - rule: Terminal shell in container
+      desc: A shell was spawned by a program in a container
+      condition: container and container.name != "falco" and spawned_process and proc.name in (shell_binaries)
+      output: A shell was spawned in a container (user=%user.name container_id=%container.id command=%proc.cmdline)
+      priority: EMERGENCY
+      tags: [container, mitre_execution]
+---
+# TASK 4: OPA Gatekeeper ConstraintTemplate (Non-root)
+apiVersion: templates.gatekeeper.sh/v1beta1
+kind: ConstraintTemplate
+metadata:
+  name: k8sdisallowroot
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sDisallowRoot
+  targets:
+    - target: admission.k8s.gatekeeper.sh
+      rego: |
+        package k8sdisallowroot
+        violation[{"msg": msg}] {
+          not input.review.object.spec.securityContext.runAsNonRoot
+          msg := "Containers must not run as root"
+        }
+---
+# TASK 4: OPA Gatekeeper Constraint (Non-root)
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sDisallowRoot
+metadata:
+  name: disallow-root-production
+spec:
+  match:
+    namespaces:
+      - production
+---
+# TASK 5: Kyverno Image Verification (Cosign Supply Chain)
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: verify-signature
+      match:
+        resources:
+          kinds:
+            - Pod
+      verifyImages:
+        - image: "registry.example.com/app/*"
+          key: |-
+            -----BEGIN PUBLIC KEY-----
+            MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEx...
+            -----END PUBLIC KEY-----
+---
+# TASK 6: Kubernetes Service Account (Workload Identity)
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api-server
+  namespace: production
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/ApiServerRole

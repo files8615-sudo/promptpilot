@@ -1,0 +1,41 @@
+name: Security & Release Validation
+
+on:
+  pull_request:
+  push:
+    branches: [ main, develop ]
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: 'Checkout Repository'
+        uses: actions/checkout@v4
+
+      - name: 'Dependency Review'
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  check-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate package.json
+        run: |
+          echo "Checking manifest for security declarations..."
+          
+          # Check for workspace trust capability
+          if ! grep -q '"untrustedWorkspaces"' package.json; then
+            echo "⚠️  Warning: untrustedWorkspaces capability not declared"
+          fi
+          
+          # Check activation events
+          if grep -q '"onStartupFinished"' package.json; then
+            echo "⚠️  Warning: onStartupFinished activation event found - should be avoided for performance"
+          fi
+          
+          echo "✅ Manifest check complete"

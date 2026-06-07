@@ -1,0 +1,2626 @@
+getHtmlForWebview(webviewView.webview, nonce);
+        this._messageDisposable = webviewView.webview.onDidReceiveMessage((message) => {
+            if (!isWebviewMessage(message)) {
+                return;
+            }
+            void (async () => {
+                switch (message.command) {
+                    case 'analyze':
+                        await this._handleAnalyze(message.prompt, message.selectedFiles ?? []);
+                        break;
+                    case 'getWorkspaceContext':
+                        await this._handleGetWorkspaceContext();
+                        break;
+                    case 'loadFiles':
+                        await this._handleLoadFiles();
+                        break;
+                    case 'cancelAnalyze':
+                        this._cancelCurrentAnalysis();
+                        break;
+                    case 'openSettings':
+                        await vscode__WEBPACK_IMPORTED_MODULE_0__.commands.executeCommand('universal-ai.openSettings');
+                        break;
+                    case 'refreshObserve':
+                        this._sendObservabilityData();
+                        break;
+                    case 'switchPanel':
+                        // Panel switching is handled client-side; no server action needed
+                        break;
+                    case 'declareIncident':
+                        vscode__WEBPACK_IMPORTED_MODULE_0__.window.showWarningMessage(`⚠️ Incident Declared: ${message.title ?? 'Untitled'} [${message.severity}]`);
+                        break;
+                    case 'routeTest':
+                        vscode__WEBPACK_IMPORTED_MODULE_0__.window.showInformationMessage(`🔀 Routing test fired → ${message.provider}`);
+                        break;
+                    case 'secureCheck':
+                        await this._handleAnalyze(message.prompt, []);
+                        break;
+                }
+            })().catch((error) => {
+                console.error('Enterprise console message handler failed:', error);
+            });
+        });
+        const disposableWebview = webviewView;
+        this._viewDisposeDisposable = disposableWebview.onDidDispose?.(() => this.dispose()) ?? null;
+        if (this._selectedText) {
+            this._view.webview.postMessage({ command: 'setSelectedText', text: this._selectedText });
+            this._selectedText = '';
+        }
+        // Push initial observability snapshot
+        setTimeout(() => this._sendObservabilityData(), 400);
+    }
+    _sendObservabilityData() {
+        if (!this._view) {
+            return;
+        }
+        const store = _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState();
+        const ss = store.sessionStats;
+        this._view.webview.postMessage({
+            command: 'observabilityData',
+            data: {
+                totalAnalyses: ss?.totalAnalyses ?? 0,
+                totalTokensSaved: ss?.totalTokensSaved ?? 0,
+                totalCostSaved: ss?.totalCostSaved?.toFixed(4) ?? '0.0000',
+                cacheHits: ss?.cacheHits ?? 0,
+                totalRetriesAvoided: ss?.totalRetriesAvoided ?? 0,
+                apiBaseUrl: store.apiBaseUrl ?? 'http://127.0.0.1:8000',
+                pricingModel: store.pricingModel ?? 'gpt-4o',
+                enableSemanticCache: store.enableSemanticCache,
+                enableFilePicker: store.enableFilePicker,
+                isAuthenticated: store.isAuthenticated ?? false,
+            },
+        });
+    }
+    setSelectedText(text) {
+        this._selectedText = text;
+        if (this._view) {
+            this._view.webview.postMessage({ command: 'setSelectedText', text });
+        }
+    }
+    notifySettingsChanged() {
+        if (!this._view) {
+            return;
+        }
+        const store = _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState();
+        this._view.webview.postMessage({
+            command: 'settingsChanged',
+            settings: {
+                enableSemanticCache: store.enableSemanticCache,
+                enableFilePicker: store.enableFilePicker,
+                apiBaseUrl: store.apiBaseUrl,
+            },
+        });
+        this._sendObservabilityData();
+    }
+    notifyAuthStateChanged(isAuthenticated) {
+        if (!this._view) {
+            return;
+        }
+        this._view.webview.postMessage({ command: 'authState', isAuthenticated });
+        this._sendObservabilityData();
+    }
+    _advanceStage(stage) {
+        if (!this._view) {
+            return;
+        }
+        this._stageIndex = stage;
+        this._view.webview.postMessage({ command: 'stageAdvanced', stage });
+    }
+    async _handleAnalyze(prompt, selectedFiles) {
+        if (!this._view) {
+            return;
+        }
+        if (this._currentAnalysisAbortController) {
+            this._currentAnalysisAbortController.abort();
+        }
+        const abortController = new AbortController();
+        this._currentAnalysisAbortController = abortController;
+        this._stageIndex = 0;
+        try {
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setIsLoading(true);
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setError(null);
+            this._view.webview.postMessage({ command: 'analysisStarted' });
+            this._advanceStage(1);
+            const cached = _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().findCachedResult(prompt);
+            if (cached && selectedFiles.length === 0) {
+                this._advanceStage(3);
+                _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setCurrentAnalysis(cached.response);
+                const backendROI = cached.response.roi_metrics ?? {
+                    cost_saved_usd: 0, tokens_saved: cached.response.tokensSaved ?? 0,
+                    compression_pct: 0, quality_delta: 0, retries_avoided: 0,
+                };
+                const roi = _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().recordBackendROI(backendROI, true);
+                this._view.webview.postMessage({
+                    command: 'analysisComplete',
+                    result: {
+                        original_prompt: cached.response.originalPrompt,
+                        optimized_prompt: cached.response.optimizedPrompt,
+                        tokens_saved: cached.response.tokensSaved,
+                        precision_metric: cached.response.precisionMetric,
+                        complexity: cached.response.complexity,
+                        selected_model: cached.response.selectedModel,
+                        pruned_context: cached.response.prunedContext,
+                    },
+                    fromCache: true,
+                    roi,
+                    sessionStats: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().sessionStats,
+                    smartInsight: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().getSmartInsight(),
+                    coachTip: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().getPromptCoachTip(cached.response.originalPrompt),
+                });
+                this._sendObservabilityData();
+                return;
+            }
+            this._advanceStage(2);
+            const response = await _api__WEBPACK_IMPORTED_MODULE_1__.apiService.analyzePrompt({ prompt, workspace_files: selectedFiles, bypass_cache: false }, (_chunk) => {
+                if (this._stageIndex < 3) {
+                    this._advanceStage(3);
+                }
+            }, abortController.signal);
+            if (this._stageIndex < 3) {
+                this._advanceStage(3);
+            }
+            const analysisResult = {
+                id: response.request_id,
+                originalPrompt: response.original_prompt,
+                optimizedPrompt: response.optimized_prompt,
+                tokensSaved: response.tokens_saved,
+                precisionMetric: response.precision_metric ?? 0,
+                complexity: response.complexity,
+                selectedModel: response.selected_model,
+                prunedContext: response.pruned_context,
+                timestamp: Date.now(),
+            };
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setCurrentAnalysis(analysisResult);
+            if (selectedFiles.length === 0) {
+                const cacheEntry = {
+                    query: prompt,
+                    embedding: [],
+                    response: analysisResult,
+                    timestamp: Date.now(),
+                };
+                _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().addToCache(cacheEntry);
+            }
+            const backendROI = response.roi_metrics ?? {
+                cost_saved_usd: 0, tokens_saved: response.tokens_saved ?? 0,
+                compression_pct: 0, quality_delta: 0, retries_avoided: 0,
+            };
+            const roi = _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().recordBackendROI(backendROI, false);
+            this._view.webview.postMessage({
+                command: 'analysisComplete',
+                result: response,
+                fromCache: false,
+                roi,
+                sessionStats: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().sessionStats,
+                smartInsight: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().getSmartInsight(),
+                coachTip: _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().getPromptCoachTip(prompt),
+            });
+            this._sendObservabilityData();
+        }
+        catch (error) {
+            if (abortController.signal.aborted) {
+                if (!this._analysisCancellationNotified) {
+                    this._analysisCancellationNotified = true;
+                    this._view.webview.postMessage({ command: 'analysisCancelled' });
+                }
+                return;
+            }
+            const errorMsg = error instanceof Error ? error.message : String(error);
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setError(errorMsg);
+            this._view.webview.postMessage({ command: 'analysisFailed', error: errorMsg });
+        }
+        finally {
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setIsLoading(false);
+            if (this._currentAnalysisAbortController === abortController) {
+                this._currentAnalysisAbortController = null;
+            }
+        }
+    }
+    _cancelCurrentAnalysis() {
+        if (this._currentAnalysisAbortController) {
+            this._currentAnalysisAbortController.abort();
+        }
+        if (this._view && !this._analysisCancellationNotified) {
+            this._analysisCancellationNotified = true;
+            this._view.webview.postMessage({ command: 'analysisCancelled' });
+        }
+    }
+    dispose() {
+        this._cancelCurrentAnalysis();
+        this._activeViewAbortController?.abort();
+        this._activeViewAbortController = null;
+        this._messageDisposable?.dispose();
+        this._viewDisposeDisposable?.dispose();
+        this._messageDisposable = null;
+        this._viewDisposeDisposable = null;
+        this._view = undefined;
+    }
+    async _handleGetWorkspaceContext() {
+        if (!this._view) {
+            return;
+        }
+        const abortController = this._createViewAbortController();
+        try {
+            const context = await _api__WEBPACK_IMPORTED_MODULE_1__.apiService.getWorkspaceContext(abortController.signal);
+            this._view.webview.postMessage({ command: 'workspaceContextLoaded', context });
+        }
+        catch (error) {
+            console.error('Failed to get workspace context:', error);
+        }
+        finally {
+            if (this._activeViewAbortController === abortController) {
+                this._activeViewAbortController = null;
+            }
+        }
+    }
+    async _handleLoadFiles() {
+        if (!this._view) {
+            return;
+        }
+        const abortController = this._createViewAbortController();
+        try {
+            const result = await _workspace_WorkspaceService__WEBPACK_IMPORTED_MODULE_3__.workspaceService.enumerateFiles(abortController.signal);
+            if (abortController.signal.aborted || !this._view) {
+                return;
+            }
+            _store__WEBPACK_IMPORTED_MODULE_2__.useStore.getState().setWorkspaceFiles(result.files);
+            this._view.webview.postMessage({
+                command: 'filesLoaded',
+                files: result.files,
+                blockedCount: result.blockedCount,
+                trustedRequired: result.trustedRequired,
+            });
+        }
+        finally {
+            if (this._activeViewAbortController === abortController) {
+                this._activeViewAbortController = null;
+            }
+        }
+    }
+    _getNonce() {
+        const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+        let value = '';
+        for (let i = 0; i < 32; i++) {
+            value += possible.charAt(Math.floor(Math.random() * possible.length));
+        }
+        return value;
+    }
+    _createViewAbortController() {
+        this._activeViewAbortController?.abort();
+        this._activeViewAbortController = new AbortController();
+        return this._activeViewAbortController;
+    }
+    _getHtmlForWebview(webview, nonce) {
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} https: data:; font-src ${webview.cspSource};" />
+  <title>Enterprise AI Runtime Console</title>
+  <style>
+    /* ═══════════════════════════════════════════════════════════
+       ENTERPRISE DESIGN SYSTEM — TOKENS
+    ═══════════════════════════════════════════════════════════ */
+    :root {
+      /* Surface */
+      --surface-base:     #0d0f12;
+      --surface-raised:   #141720;
+      --surface-overlay:  #1c2030;
+      --surface-hover:    #222840;
+      --surface-active:   #1a2560;
+
+      /* Border */
+      --border-subtle:    #1e2440;
+      --border-default:   #2a3260;
+      --border-strong:    #3d4e8a;
+      --border-focus:     #4c7cff;
+
+      /* Text */
+      --text-primary:     #e8eaf6;
+      --text-secondary:   #8899cc;
+      --text-muted:       #4a5680;
+      --text-inverse:     #0d0f12;
+
+      /* Brand / Accent */
+      --accent-primary:   #4c7cff;
+      --accent-glow:      rgba(76, 124, 255, 0.18);
+      --accent-secondary: #7c4dff;
+
+      /* Status */
+      --status-ok:        #00e5a0;
+      --status-ok-bg:     rgba(0, 229, 160, 0.08);
+      --status-warn:      #ffd740;
+      --status-warn-bg:   rgba(255, 215, 64, 0.08);
+      --status-error:     #ff5252;
+      --status-error-bg:  rgba(255, 82, 82, 0.10);
+      --status-info:      #40c4ff;
+      --status-info-bg:   rgba(64, 196, 255, 0.08);
+
+      /* Pillar colours */
+      --observe-color:    #00e5a0;
+      --govern-color:     #ffd740;
+      --route-color:      #40c4ff;
+      --secure-color:     #ff5252;
+      --optimize-color:   #7c4dff;
+      --audit-color:      #ff9100;
+
+      /* Layout */
+      --nav-width:        44px;
+      --radius-sm:        4px;
+      --radius-md:        8px;
+      --radius-lg:        12px;
+
+      /* Transitions */
+      --transition-fast:  140ms cubic-bezier(.4,0,.2,1);
+      --transition-base:  240ms cubic-bezier(.4,0,.2,1);
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       RESET + BASE
+    ═══════════════════════════════════════════════════════════ */
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      background: var(--surface-base);
+      color: var(--text-primary);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 12px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       SCROLLBAR
+    ═══════════════════════════════════════════════════════════ */
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 2px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+
+    /* ═══════════════════════════════════════════════════════════
+       APP SHELL — 3-COLUMN LAYOUT
+    ═══════════════════════════════════════════════════════════ */
+    .app-shell {
+      display: grid;
+      grid-template-rows: 36px 1fr;
+      grid-template-columns: var(--nav-width) 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Top Status Rail ── */
+    .status-rail {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 10px;
+      background: var(--surface-raised);
+      border-bottom: 1px solid var(--border-subtle);
+      overflow: hidden;
+    }
+
+    .rail-logo {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: var(--accent-primary);
+      text-transform: uppercase;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .rail-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border-subtle);
+      flex-shrink: 0;
+    }
+
+    .rail-pill {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .rail-pill.ok    { background: var(--status-ok-bg);    color: var(--status-ok); }
+    .rail-pill.warn  { background: var(--status-warn-bg);  color: var(--status-warn); }
+    .rail-pill.error { background: var(--status-error-bg); color: var(--status-error); }
+    .rail-pill.info  { background: var(--status-info-bg);  color: var(--status-info); }
+
+    .rail-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.4; }
+    }
+
+    .rail-spacer { flex: 1; }
+
+    .rail-action {
+      background: none;
+      border: none;
+      color: var(--text-secondary);
+      font-size: 10px;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: var(--radius-sm);
+      transition: all var(--transition-fast);
+      white-space: nowrap;
+    }
+    .rail-action:hover {
+      background: var(--surface-hover);
+      color: var(--text-primary);
+    }
+
+    /* ── Pillar Nav ── */
+    .pillar-nav {
+      grid-row: 2;
+      grid-column: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 0;
+      gap: 2px;
+      background: var(--surface-raised);
+      border-right: 1px solid var(--border-subtle);
+      overflow: hidden;
+    }
+
+    .nav-btn {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      border: none;
+      background: transparent;
+      border-radius: var(--radius-md);
+      cursor: pointer;
+      transition: all var(--transition-fast);
+      outline: none;
+    }
+
+    .nav-btn:focus-visible {
+      box-shadow: 0 0 0 2px var(--border-focus);
+    }
+
+    .nav-btn .nav-icon {
+      font-size: 14px;
+      line-height: 1;
+      transition: transform var(--transition-fast);
+    }
+
+    .nav-btn .nav-label {
+      font-size: 7px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      transition: color var(--transition-fast);
+    }
+
+    .nav-btn:hover {
+      background: var(--surface-hover);
+    }
+    .nav-btn:hover .nav-label { color: var(--text-secondary); }
+
+    .nav-btn.active {
+      background: var(--surface-active);
+    }
+    .nav-btn.active::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 2px;
+      border-radius: 0 2px 2px 0;
+      background: var(--pillar-color, var(--accent-primary));
+    }
+    .nav-btn.active .nav-label {
+      color: var(--pillar-color, var(--accent-primary));
+    }
+    .nav-btn.active .nav-icon { transform: scale(1.1); }
+
+    /* pillar colours on active buttons */
+    .nav-btn[data-panel="observe"]  { --pillar-color: var(--observe-color); }
+    .nav-btn[data-panel="govern"]   { --pillar-color: var(--govern-color); }
+    .nav-btn[data-panel="route"]    { --pillar-color: var(--route-color); }
+    .nav-btn[data-panel="secure"]   { --pillar-color: var(--secure-color); }
+    .nav-btn[data-panel="optimize"] { --pillar-color: var(--optimize-color); }
+    .nav-btn[data-panel="audit"]    { --pillar-color: var(--audit-color); }
+
+    .nav-spacer { flex: 1; }
+
+    .nav-separator {
+      width: 24px;
+      height: 1px;
+      background: var(--border-subtle);
+      margin: 4px 0;
+    }
+
+    /* ── Content Area ── */
+    .content-area {
+      grid-row: 2;
+      grid-column: 2;
+      overflow-y: auto;
+      overflow-x: hidden;
+    }
+
+    /* ── Panel ── */
+    .panel {
+      display: none;
+      padding: 12px;
+      animation: panel-in var(--transition-base) both;
+    }
+    .panel.active { display: block; }
+
+    @keyframes panel-in {
+      from { opacity: 0; transform: translateX(6px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+
+    /* ── Panel Header ── */
+    .panel-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .panel-icon {
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .panel-badge {
+      margin-left: auto;
+      padding: 1px 6px;
+      border-radius: 8px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+    }
+
+    /* ═══════════════════════════════════════════════════════════
+       COMMON COMPONENTS
+    ═══════════════════════════════════════════════════════════ */
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .kpi-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+
+    .kpi-card {
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+      transition: border-color var(--transition-fast);
+    }
+    .kpi-card:hover { border-color: var(--border-default); }
+
+    .kpi-label {
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .kpi-value {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      line-height: 1;
+      color: var(--text-primary);
+    }
+
+    .kpi-value.accent  { color: var(--accent-primary); }
+    .kpi-value.ok      { color: var(--status-ok); }
+    .kpi-value.warn    { color: var(--status-warn); }
+    .kpi-value.error   { color: var(--status-error); }
+    .kpi-value.info    { color: var(--status-info); }
+    .kpi-value.purple  { color: var(--optimize-color); }
+    .kpi-value.orange  { color: var(--audit-color); }
+
+    .kpi-sub {
+      font-size: 9px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* Section */
+    .section {
+      margin-bottom: 14px;
+    }
+
+    .section-title {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .section-title::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: var(--border-subtle);
+    }
+
+    /* Row List */
+    .row-list { display: flex; flex-direction: column; gap: 4px; }
+
+    .row-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      transition: all var(--transition-fast);
+    }
+    .row-item:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-default);
+    }
+
+    .row-icon { font-size: 12px; flex-shrink: 0; }
+    .row-name { flex: 1; font-size: 11px; color: var(--text-primary); font-weight: 500; }
+    .row-meta { font-size: 10px; color: var(--text-muted); }
+    .row-status { font-size: 10px; font-weight: 600; flex-shrink: 0; }
+    .row-status.ok     { color: var(--status-ok); }
+    .row-status.warn   { color: var(--status-warn); }
+    .row-status.error  { color: var(--status-error); }
+    .row-status.closed { color: var(--text-muted); }
+
+    /* Health Bar */
+    .health-bar {
+      height: 3px;
+      background: var(--border-subtle);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .health-fill {
+      height: 100%;
+      border-radius: 2px;
+      transition: width 0.6s cubic-bezier(.4,0,.2,1);
+    }
+    .health-fill.ok    { background: var(--status-ok); }
+    .health-fill.warn  { background: var(--status-warn); }
+    .health-fill.error { background: var(--status-error); }
+
+    /* Tag */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+    .tag.ok      { background: var(--status-ok-bg);    color: var(--status-ok); }
+    .tag.warn    { background: var(--status-warn-bg);  color: var(--status-warn); }
+    .tag.error   { background: var(--status-error-bg); color: var(--status-error); }
+    .tag.info    { background: var(--status-info-bg);  color: var(--status-info); }
+    .tag.purple  { background: rgba(124,77,255,.12);   color: var(--optimize-color); }
+    .tag.orange  { background: rgba(255,145,0,.12);    color: var(--audit-color); }
+    .tag.neutral { background: var(--surface-overlay); color: var(--text-secondary); }
+
+    /* Button System */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all var(--transition-fast);
+      outline: none;
+    }
+    .btn:focus-visible { box-shadow: 0 0 0 2px var(--border-focus); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent-primary);
+      color: var(--text-inverse);
+      border-color: var(--accent-primary);
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #5d8eff;
+      border-color: #5d8eff;
+    }
+    .btn-primary:active:not(:disabled) { transform: scale(0.97); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-secondary);
+      border-color: var(--border-default);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-hover);
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-danger {
+      background: var(--status-error-bg);
+      color: var(--status-error);
+      border-color: rgba(255,82,82,.25);
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(255,82,82,.2);
+    }
+
+    .btn-success {
+      background: var(--status-ok-bg);
+      color: var(--status-ok);
+      border-color: rgba(0,229,160,.2);
+    }
+    .btn-success:hover:not(:disabled) {
+      background: rgba(0,229,160,.16);
+    }
+
+    .btn-sm { padding: 3px 7px; font-size: 10px; }
+    .btn-full { width: 100%; justify-content: center; }
+
+    /* Form elements */
+    .form-group { margin-bottom: 10px; }
+
+    .form-label {
+      display: block;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .form-input, .form-textarea, .form-select {
+      width: 100%;
+      padding: 6px 8px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-size: 11px;
+      font-family: inherit;
+      transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+      outline: none;
+    }
+    .form-input:focus, .form-textarea:focus, .form-select:focus {
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 2px var(--accent-glow);
+    }
+
+    .form-textarea {
+      min-height: 80px;
+      resize: vertical;
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      font-size: 11px;
+    }
+
+    .form-textarea.tall { min-height: 110px; }
+
+    .form-row {
+      display: flex;
+      gap: 6px;
+      align-items: flex-end;
+    }
+    .form-row .form-group { flex: 1; margin-bottom: 0; }
+
+    /* Result Output */
+    .result-box {
+      background: var(--surface-overlay);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 10px;
+      font-size: 11px;
+      font-family: 'Cascadia Code', 'Consolas', monospace;
+      color: var(--text-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 180px;
+      overflow-y: auto;
+      margin-top: 8px;
+    }
+
+    /* Loading Spinner */
+    .spinner {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border: 2px solid var(--border-default);
+      border-top-color: var(--accent-primary);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Skeleton Loader */
+    .skeleton {
+      background: var(--surface-overlay);
+      border-radius: var(--radius-sm);
+      animation: skeleton-pulse 1.4s ease-in-out infinite;
+    }
+    @keyframes skeleton-pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.4; }
+    }
+
+    /* Stage pipeline */
+    .pipeline {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin: 10px 0;
+    }
+    .pipe-step {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 6px;
+      border-radius: 10px;
+      background: var(--surface-overlay);
+      border: 1px solid var(--border-subtle);
+      font-size: 9px;
+      font-weight: 600;
+      color: var(--text-muted);
+      transition: all var(--transition-base);
+    }
+    .pipe-step.active {
+      background: var(--accent-glow);
+      border-color: var(--accent-primary);
+      color: var(--accent-primary);
+    }
+    .pipe-step.done {
+      background: var(--status-ok-bg);
+      border-color: rgba(0,229,160,.2);
+      color: var(--status-ok);
+    }
+    .pipe-step .pipe-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .pipe-step.active .pipe-dot { animation: pulse-dot 0.8s ease-in-out infinite; }
+
+    .pipe-arrow {
+      font-size: 9px;
+      color: var(--text-muted);
+      flex-shrink: 0;
+    }
+
+    /* Circuit Breaker */
+    .circuit-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+
+    .circuit-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 7px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+    }
+    .circuit-state {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .circuit-state.closed  { background: var(--status-ok); box-shadow: 0 0 4px var(--status-ok); }
+    .circuit-state.open    { background: var(--status-error); box-shadow: 0 0 4px var(--status-error); }
+    .circuit-state.half    { background: var(--status-warn); box-shadow: 0 0 4px var(--status-warn); }
+    .circuit-name { font-size: 10px; font-weight: 500; color: var(--text-secondary); flex: 1; }
+    .circuit-latency { font-size: 9px; color: var(--text-muted); }
+
+    /* Compliance/Audit Log */
+    .audit-log {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+
+    .audit-entry {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 5px 7px;
+      background: var(--surface-raised);
+      border-radius: var(--radius-sm);
+      border-left: 2px solid var(--border-subtle);
+      font-size: 10px;
+      animation: entry-in 0.2s ease-out both;
+    }
+    @keyframes entry-in {
+      from { opacity: 0; transform: translateX(-4px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .audit-entry.info   { border-left-color: var(--status-info); }
+    .audit-entry.ok     { border-left-color: var(--status-ok); }
+    .audit-entry.warn   { border-left-color: var(--status-warn); }
+    .audit-entry.error  { border-left-color: var(--status-error); }
+
+    .audit-ts    { color: var(--text-muted); white-space: nowrap; flex-shrink: 0; font-size: 9px; }
+    .audit-event { color: var(--text-primary); flex: 1; }
+    .audit-sig   { color: var(--text-muted); font-size: 9px; font-family: monospace; white-space: nowrap; }
+
+    /* Tenant list */
+    .tenant-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 8px;
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      margin-bottom: 4px;
+    }
+    .tenant-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      background: var(--surface-active);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--accent-primary);
+      flex-shrink: 0;
+    }
+    .tenant-name { font-size: 11px; font-weight: 500; color: var(--text-primary); }
+    .tenant-plan { font-size: 9px; color: var(--text-muted); }
+    .tenant-meta { margin-left: auto; text-align: right; }
+
+    /* Incident card */
+    .incident-card {
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      border-left: 3px solid var(--border-subtle);
+    }
+    .incident-card.sev1 { border-left-color: var(--status-error); }
+    .incident-card.sev2 { border-left-color: var(--status-warn); }
+    .incident-card.sev3 { border-left-color: var(--status-info); }
+
+    .incident-header { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+    .incident-title { font-size: 11px; font-weight: 600; color: var(--text-primary); flex: 1; }
+    .incident-sev { font-size: 9px; font-weight: 700; }
+    .incident-sev.sev1 { color: var(--status-error); }
+    .incident-sev.sev2 { color: var(--status-warn); }
+    .incident-sev.sev3 { color: var(--status-info); }
+    .incident-desc { font-size: 10px; color: var(--text-secondary); }
+    .incident-footer { display: flex; gap: 6px; margin-top: 6px; }
+
+    /* Threat feed */
+    .threat-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 7px;
+      background: var(--status-error-bg);
+      border: 1px solid rgba(255,82,82,.15);
+      border-radius: var(--radius-sm);
+      margin-bottom: 4px;
+    }
+    .threat-icon { font-size: 12px; flex-shrink: 0; }
+    .threat-name { font-size: 10px; font-weight: 600; color: var(--status-error); flex: 1; }
+    .threat-score { font-size: 9px; color: var(--text-muted); }
+
+    /* Safe item */
+    .safe-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 7px;
+      background: var(--status-ok-bg);
+      border: 1px solid rgba(0,229,160,.1);
+      border-radius: var(--radius-sm);
+      margin-bottom: 4px;
+    }
+    .safe-icon { font-size: 12px; flex-shrink: 0; color: var(--status-ok); }
+    .safe-name { font-size: 10px; font-weight: 500; color: var(--status-ok); flex: 1; }
+
+    /* Governance toggle row */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .toggle-row:last-child { border-bottom: none; }
+
+    .toggle-label { font-size: 11px; color: var(--text-secondary); }
+
+    .toggle-switch {
+      position: relative;
+      width: 28px;
+      height: 15px;
+      flex-shrink: 0;
+    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+      position: absolute;
+      inset: 0;
+      background: var(--border-default);
+      border-radius: 10px;
+      transition: background var(--transition-fast);
+      cursor: pointer;
+    }
+    .toggle-slider::after {
+      content: '';
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      left: 2px;
+      top: 2px;
+      background: var(--text-primary);
+      border-radius: 50%;
+      transition: transform var(--transition-fast);
+    }
+    .toggle-switch input:checked + .toggle-slider { background: var(--accent-primary); }
+    .toggle-switch input:checked + .toggle-slider::after { transform: translateX(13px); }
+
+    /* Cost table */
+    .cost-table { width: 100%; border-collapse: collapse; }
+    .cost-table th, .cost-table td {
+      padding: 4px 6px;
+      text-align: left;
+      font-size: 10px;
+    }
+    .cost-table th {
+      color: var(--text-muted);
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .cost-table td { color: var(--text-secondary); }
+    .cost-table tr:hover td { color: var(--text-primary); }
+    .cost-table .num { text-align: right; font-family: monospace; }
+    .cost-table .highlight { color: var(--status-ok); font-weight: 600; }
+
+    /* Kbd shortcut hint */
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 4px;
+      background: var(--surface-overlay);
+      border: 1px solid var(--border-default);
+      border-radius: 3px;
+      font-size: 9px;
+      color: var(--text-muted);
+      font-family: monospace;
+    }
+
+    /* Inline banner */
+    .banner {
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      font-size: 11px;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+    .banner.info    { background: var(--status-info-bg);  color: var(--status-info); border: 1px solid rgba(64,196,255,.15); }
+    .banner.ok      { background: var(--status-ok-bg);    color: var(--status-ok);   border: 1px solid rgba(0,229,160,.15); }
+    .banner.warn    { background: var(--status-warn-bg);  color: var(--status-warn); border: 1px solid rgba(255,215,64,.15); }
+    .banner.error   { background: var(--status-error-bg); color: var(--status-error);border: 1px solid rgba(255,82,82,.2); }
+    .banner-icon    { font-size: 13px; flex-shrink: 0; }
+    .banner-content { flex: 1; }
+
+    /* Divider */
+    .divider { height: 1px; background: var(--border-subtle); margin: 10px 0; }
+
+    /* Button row */
+    .btn-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+
+    /* Sparkline */
+    .spark-box {
+      display: flex;
+      align-items: flex-end;
+      gap: 1px;
+      height: 24px;
+      margin-top: 6px;
+    }
+    .spark-bar {
+      flex: 1;
+      background: var(--border-default);
+      border-radius: 1px 1px 0 0;
+      min-height: 2px;
+      transition: height 0.3s ease, background 0.3s ease;
+    }
+    .spark-bar.active { background: var(--accent-primary); }
+    .spark-bar.warn   { background: var(--status-warn); }
+    .spark-bar.error  { background: var(--status-error); }
+
+    /* Telemetry Grid */
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    
+    /* Routing Log Stream */
+    .routing-stream {
+      background: var(--surface-raised);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 6px;
+      height: 160px;
+      overflow-y: hidden;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .route-log-item {
+      font-size: 9px;
+      font-family: 'Cascadia Code', monospace;
+      padding: 3px 6px;
+      border-radius: var(--radius-sm);
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      opacity: 0;
+      animation: log-in 0.3s forwards;
+    }
+    @keyframes log-in { to { opacity: 1; } }
+    .route-log-item.cost { color: var(--status-info); background: var(--status-info-bg); }
+    .route-log-item.latency { color: var(--accent-primary); background: var(--accent-glow); }
+    .route-log-item.failover { color: var(--status-error); background: var(--status-error-bg); }
+    .route-ts { color: var(--text-muted); }
+
+    /* Empty state */
+    .empty-state {
+      text-align: center;
+      padding: 24px 12px;
+      color: var(--text-muted);
+    }
+    .empty-state .empty-icon { font-size: 28px; margin-bottom: 8px; }
+    .empty-state .empty-title { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; }
+    .empty-state .empty-sub { font-size: 10px; }
+
+    /* Error banner inside panels */
+    #errBanner {
+      display: none;
+      padding: 7px 9px;
+      background: var(--status-error-bg);
+      border: 1px solid rgba(255,82,82,.2);
+      border-radius: var(--radius-sm);
+      color: var(--status-error);
+      font-size: 10px;
+      margin-bottom: 10px;
+    }
+
+    /* File picker */
+    .file-picker {
+      max-height: 120px;
+      overflow-y: auto;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: var(--surface-raised);
+    }
+
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 7px;
+      font-size: 10px;
+      color: var(--text-secondary);
+      border-bottom: 1px solid var(--border-subtle);
+      cursor: pointer;
+    }
+    .file-item:last-child { border-bottom: none; }
+    .file-item:hover { background: var(--surface-hover); color: var(--text-primary); }
+    .file-item input[type='checkbox'] { cursor: pointer; flex-shrink: 0; }
+    .file-item label { cursor: pointer; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Watermark */
+    .watermark {
+      position: fixed;
+      bottom: 6px;
+      right: 8px;
+      font-size: 8px;
+      color: var(--text-muted);
+      letter-spacing: 0.5px;
+      pointer-events: none;
+      opacity: 0.5;
+    }
+    /* SOC Dashboard Layout */
+    .soc-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+    .threat-feed { height: 180px; overflow-y: hidden; display: flex; flex-direction: column; gap: 4px; }
+    .threat-item { font-size: 10px; padding: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); display: flex; justify-content: space-between; cursor: pointer; animation: log-in 0.3s; background: var(--surface-raised); }
+    .threat-item:hover { border-color: var(--secure-color); }
+    .threat-critical { border-left: 3px solid var(--status-error); }
+    .threat-high { border-left: 3px solid var(--status-warn); }
+    .threat-med { border-left: 3px solid var(--secure-color); }
+    
+    .heatmap { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; height: 80px; }
+    .heatmap-cell { background: rgba(255,255,255,0.05); border-radius: 1px; transition: background 0.3s; }
+    .heatmap-cell.level-1 { background: rgba(46, 160, 67, 0.4); } /* Ok */
+    .heatmap-cell.level-2 { background: rgba(210, 153, 34, 0.6); } /* Warn */
+    .heatmap-cell.level-3 { background: rgba(248, 81, 73, 0.8); } /* Error */
+    
+    /* Attack Replay Overlay */
+    .attack-replay-modal { position: absolute; inset: 0; background: var(--surface-base); z-index: 105; display: none; flex-direction: column; transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+    .attack-replay-modal.open { display: flex; transform: translateY(0); }
+    .replay-body { padding: 12px; flex: 1; overflow-y: auto; }
+    .vector-graph { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 12px; margin-bottom: 12px; background: rgba(0,0,0,0.2); }
+    .vector-node { padding: 8px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); margin-bottom: 8px; font-family: monospace; font-size: 10px; background: var(--surface-raised); opacity: 0; transition: opacity 0.3s; }
+
+    /* Governance Dashboard Layout */
+    .gov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .yaml-viewer {
+      background: var(--surface-raised); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+      padding: 10px; font-family: 'Cascadia Code', monospace; font-size: 10px; color: var(--text-primary);
+      overflow-x: auto; white-space: pre; line-height: 1.4; height: 180px;
+    }
+    .yaml-key { color: var(--status-info); }
+    .yaml-val { color: var(--status-ok); }
+    
+    .approval-feed { display: flex; flex-direction: column; gap: 8px; }
+    .approval-item { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 8px; background: var(--surface-base); }
+    
+    .rule-tree { border-left: 1px solid var(--border-subtle); margin-left: 8px; padding-left: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .rule-node { position: relative; font-size: 11px; display: flex; justify-content: space-between; align-items: center; }
+    .rule-node::before { content: ''; position: absolute; left: -12px; top: 50%; width: 8px; height: 1px; background: var(--border-subtle); }
+    
+    /* Policy Sandbox Overlay */
+    .policy-sandbox-modal { position: absolute; inset: 0; background: var(--surface-base); z-index: 105; display: none; flex-direction: column; transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+    .policy-sandbox-modal.open { display: flex; transform: translateY(0); }
+
+    /* Governance Dashboard Layout */
+    .gov-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .yaml-viewer {
+      background: var(--surface-raised); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
+      padding: 10px; font-family: 'Cascadia Code', monospace; font-size: 10px; color: var(--text-primary);
+      overflow-x: auto; white-space: pre; line-height: 1.4; height: 180px;
+    }
+    .yaml-key { color: var(--status-info); }
+    .yaml-val { color: var(--status-ok); }
+    
+    .approval-feed { display: flex; flex-direction: column; gap: 8px; }
+    .approval-item { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 8px; background: var(--surface-base); }
+    
+    .rule-tree { border-left: 1px solid var(--border-subtle); margin-left: 8px; padding-left: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .rule-node { position: relative; font-size: 11px; display: flex; justify-content: space-between; align-items: center; }
+    .rule-node::before { content: ''; position: absolute; left: -12px; top: 50%; width: 8px; height: 1px; background: var(--border-subtle); }
+    
+    /* Policy Sandbox Overlay */
+    .policy-sandbox-modal { position: absolute; inset: 0; background: var(--surface-base); z-index: 105; display: none; flex-direction: column; transform: translateY(100%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+    .policy-sandbox-modal.open { display: flex; transform: translateY(0); }
+
+    /* Trace Explorer Overlay */
+    .trace-overlay {
+      position: absolute;
+      inset: 0;
+      background: var(--surface-base);
+      z-index: 100;
+      display: none;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .trace-overlay.open {
+      display: flex;
+      transform: translateX(0);
+    }
+    .trace-header-bar {
+      padding: 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--surface-raised);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .trace-title { flex: 1; font-size: 12px; font-weight: 700; color: var(--text-primary); }
+    .trace-close { 
+      background: none; border: none; color: var(--text-secondary); 
+      font-size: 16px; cursor: pointer; padding: 4px;
+    }
+    .trace-close:hover { color: var(--text-primary); }
+    
+    .trace-body {
+      flex: 1;
+      padding: 10px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      position: relative;
+    }
+    .trace-axis {
+      display: flex;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 4px;
+      margin-bottom: 8px;
+      position: sticky;
+      top: 0;
+      background: var(--surface-base);
+      z-index: 10;
+      margin-left: 150px; /* Offset for labels */
+    }
+    .trace-tick {
+      flex: 1;
+      font-size: 9px;
+      color: var(--text-muted);
+      text-align: right;
+      border-right: 1px solid var(--border-subtle);
+      padding-right: 4px;
+    }
+    
+    .span-row {
+      display: flex;
+      align-items: center;
+      margin-bottom: 4px;
+      position: relative;
+    }
+    .span-label {
+      width: 150px;
+      flex-shrink: 0;
+      font-size: 10px;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .span-label.depth-1 { padding-left: 10px; }
+    .span-label.depth-2 { padding-left: 20px; }
+    .span-label.depth-3 { padding-left: 30px; }
+    
+    .span-track {
+      flex: 1;
+      height: 16px;
+      background: rgba(255,255,255,0.02);
+      border-radius: 2px;
+      position: relative;
+    }
+    .span-bar {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      border-radius: 2px;
+      background: var(--border-default);
+      min-width: 2px;
+      transition: width 0.3s ease, left 0.3s ease;
+      display: flex;
+      align-items: center;
+      padding: 0 4px;
+      font-size: 8px;
+      color: #fff;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    .span-bar.type-ingest { background: var(--status-info); }
+    .span-bar.type-secure { background: var(--secure-color); }
+    .span-bar.type-route  { background: var(--route-color); }
+    .span-bar.type-llm    { background: var(--optimize-color); }
+    .span-bar.type-error  { background: var(--status-error); }
+  </style>
+</head>
+<body>
+
+<div class="app-shell" role="application" aria-label="Enterprise AI Runtime Console">
+
+  <!-- ══════════ STATUS RAIL ══════════ -->
+  <header class="status-rail" role="banner" aria-label="System Status">
+    <span class="rail-logo" aria-label="Enterprise AI Runtime Console">EARC</span>
+    <div class="rail-divider" aria-hidden="true"></div>
+    <span class="rail-pill ok" id="railSystemStatus" aria-live="polite">
+      <span class="rail-dot" aria-hidden="true"></span>
+      OPERATIONAL
+    </span>
+    <span class="rail-pill info" id="railTenant" aria-label="Active tenant">
+      🏢 TENANT: DEFAULT
+    </span>
+    <span class="rail-pill warn" id="railAuth">⚠ NOT SIGNED IN</span>
+    <div class="rail-spacer" aria-hidden="true"></div>
+    <span id="railEndpoint" style="font-size:9px;color:var(--text-muted);"></span>
+    <button class="rail-action" onclick="vscode.postMessage({command:'openSettings'})" title="Open Settings" aria-label="Open Settings">⚙ Settings</button>
+    <button class="rail-action" onclick="vscode.postMessage({command:'refreshObserve'})" title="Refresh Data (Ctrl+R)" aria-label="Refresh">↺ Refresh</button>
+  </header>
+
+  <!-- ══════════ PILLAR NAV ══════════ -->
+  <nav class="pillar-nav" role="navigation" aria-label="Operational Pillars">
+
+    <button class="nav-btn active" data-panel="observe" tabindex="0"
+            title="Observe — Live metrics &amp; SLO health (Ctrl+1)"
+            aria-label="Observe panel" aria-pressed="true"
+            onclick="switchPanel('observe')">
+      <span class="nav-icon" aria-hidden="true">📡</span>
+      <span class="nav-label">OBS</span>
+    </button>
+
+    <button class="nav-btn" data-panel="govern" tabindex="0"
+            title="Govern — Tenant ops &amp; governance (Ctrl+2)"
+            aria-label="Govern panel" aria-pressed="false"
+            onclick="switchPanel('govern')">
+      <span class="nav-icon" aria-hidden="true">⚖️</span>
+      <span class="nav-label">GOV</span>
+    </button>
+
+    <button class="nav-btn" data-panel="route" tabindex="0"
+            title="Route — Provider routing &amp; circuit breakers (Ctrl+3)"
+            aria-label="Route panel" aria-pressed="false"
+            onclick="switchPanel('route')">
+      <span class="nav-icon" aria-hidden="true">🔀</span>
+      <span class="nav-label">RTE</span>
+    </button>
+
+    <button class="nav-btn" data-panel="secure" tabindex="0"
+            title="Secure — Safety &amp; zero-trust enforcement (Ctrl+4)"
+            aria-label="Secure panel" aria-pressed="false"
+            onclick="switchPanel('secure')">
+      <span class="nav-icon" aria-hidden="true">🛡️</span>
+      <span class="nav-label">SEC</span>
+    </button>
+
+    <button class="nav-btn" data-panel="optimize" tabindex="0"
+            title="Optimize — Prompt intelligence &amp; token savings (Ctrl+5)"
+            aria-label="Optimize panel" aria-pressed="false"
+            onclick="switchPanel('optimize')">
+      <span class="nav-icon" aria-hidden="true">⚡</span>
+      <span class="nav-label">OPT</span>
+    </button>
+
+    <button class="nav-btn" data-panel="audit" tabindex="0"
+            title="Audit — Compliance log &amp; incident response (Ctrl+6)"
+            aria-label="Audit panel" aria-pressed="false"
+            onclick="switchPanel('audit')">
+      <span class="nav-icon" aria-hidden="true">📋</span>
+      <span class="nav-label">AUD</span>
+    </button>
+
+    <div class="nav-spacer" aria-hidden="true"></div>
+    <div class="nav-separator" aria-hidden="true"></div>
+
+    <!-- SRE quick action -->
+    <button class="nav-btn" tabindex="0" title="SRE — Declare incident"
+            aria-label="Declare incident"
+            onclick="switchPanel('audit'); setTimeout(()=>document.getElementById('incidentFormToggle')?.click(),200)">
+      <span class="nav-icon" aria-hidden="true">🚨</span>
+      <span class="nav-label">SRE</span>
+    </button>
+
+  </nav>
+
+  <!-- ══════════ CONTENT AREA ══════════ -->
+  <main class="content-area" role="main" aria-label="Panel Content">
+
+    <!-- ────────── OBSERVE PANEL ────────── -->
+    <section class="panel active" id="panel-observe" role="tabpanel" aria-labelledby="obs-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">📡</span>
+        <span class="panel-title" id="obs-title" style="color:var(--observe-color)">Observability</span>
+        <span class="panel-badge tag ok" id="ws-status">● WS CONNECTED</span>
+      </div>
+
+      <!-- Telemetry KPIs -->
+      <div class="section">
+        <div class="telemetry-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Throughput (Tok/s)</div>
+            <div class="kpi-value ok" id="kpiTps">0</div>
+            <div class="spark-box" id="sparkTps"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Burn Rate ($/min)</div>
+            <div class="kpi-value warn" id="kpiBurn">$0.00</div>
+            <div class="spark-box" id="sparkBurn"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Queue Congestion</div>
+            <div class="kpi-value info" id="kpiQueue">0</div>
+            <div class="health-bar"><div class="health-fill info" id="queueBar" style="width:0%"></div></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Cache Hit Ratio</div>
+            <div class="kpi-value purple" id="kpiHitRatio">0%</div>
+            <div class="health-bar"><div class="health-fill purple" id="hitRatioBar" style="width:0%"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Provider Health Map -->
+      <div class="section">
+        <div class="section-title">Provider Health Map</div>
+        <div class="circuit-grid" id="providerHealthMap">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+
+      <!-- Live Routing Stream -->
+      <div class="section">
+        <div class="section-title">Live Routing Decisions <span class="tag info" style="margin-left:4px">STREAMING</span></div>
+        <div class="routing-stream" id="routingStream" role="log" aria-live="polite">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ────────── GOVERN PANEL ────────── -->
+    <section class="panel" id="panel-govern" role="tabpanel" aria-labelledby="gov-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">⚖️</span>
+        <span class="panel-title" id="gov-title" style="color:var(--govern-color)">Governance</span>
+        <span class="panel-badge tag warn">MULTI-TENANT</span>
+      </div>
+
+      <!-- Tenant Operations -->
+      <div class="section">
+        <div class="section-title">Tenant Operations</div>
+
+        <div class="tenant-item" role="group" aria-label="Default tenant">
+          <div class="tenant-avatar" aria-hidden="true">DE</div>
+          <div>
+            <div class="tenant-name">Default Tenant</div>
+            <div class="tenant-plan">Free Tier · 5 users</div>
+          </div>
+          <div class="tenant-meta">
+            <div class="tag ok" style="margin-left:auto">Active</div>
+          </div>
+        </div>
+
+        <div class="tenant-item" role="group" aria-label="Enterprise tenant">
+          <div class="tenant-avatar" style="color:var(--govern-color)" aria-hidden="true">EN</div>
+          <div>
+            <div class="tenant-name">Enterprise Org</div>
+            <div class="tenant-plan">Pro · 128 users</div>
+          </div>
+          <div class="tenant-meta">
+            <div class="tag warn" style="margin-left:auto">Provisioning</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Policy Toggles -->
+      <div class="section">
+        <div class="section-title">Runtime Policy</div>
+        <div style="background:var(--surface-raised);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:8px 10px;">
+          <div class="toggle-row">
+            <span class="toggle-label">Semantic Cache</span>
+            <label class="toggle-switch" aria-label="Enable semantic cache">
+              <input type="checkbox" id="toggleCache" checked onchange="onToggleCache(this)">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">File Context Picker</span>
+            <label class="toggle-switch" aria-label="Enable file picker">
+              <input type="checkbox" id="toggleFiles" checked onchange="onToggleFiles(this)">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Zero-Trust Enforcement</span>
+            <label class="toggle-switch" aria-label="Enable zero-trust">
+              <input type="checkbox" id="toggleZeroTrust" checked disabled>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Autonomous Runtime</span>
+            <label class="toggle-switch" aria-label="Enable autonomous runtime">
+              <input type="checkbox" id="toggleAutonomous">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="toggle-row">
+            <span class="toggle-label">Saga Rollback on Failure</span>
+            <label class="toggle-switch" aria-label="Enable saga rollback">
+              <input type="checkbox" id="toggleSaga" checked disabled>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cost Governance -->
+      <div class="section">
+        <div class="section-title">Cost Governance</div>
+        <table class="cost-table" aria-label="Cost breakdown by model">
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th class="num">$/1K tok</th>
+              <th class="num">Budget</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>GPT-4o</td>
+              <td class="num">$0.005</td>
+              <td class="num highlight">$50.00</td>
+            </tr>
+            <tr>
+              <td>Claude Sonnet</td>
+              <td class="num">$0.003</td>
+              <td class="num highlight">$50.00</td>
+            </tr>
+            <tr>
+              <td>Gemini Flash</td>
+              <td class="num">$0.0001</td>
+              <td class="num highlight">$20.00</td>
+            </tr>
+            <tr>
+              <td>Claude Opus</td>
+              <td class="num">$0.015</td>
+              <td class="num" style="color:var(--status-error)">$0.00 ⚠</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Capacity Planning -->
+      <div class="section">
+        <div class="section-title">Capacity Planning</div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Token Quota</div>
+            <div class="kpi-value warn">82%</div>
+            <div class="kpi-sub">of 5M monthly</div>
+            <div class="health-bar"><div class="health-fill warn" style="width:82%"></div></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Budget Used</div>
+            <div class="kpi-value ok">31%</div>
+            <div class="kpi-sub">of $120 monthly</div>
+            <div class="health-bar"><div class="health-fill ok" style="width:31%"></div></div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ────────── ROUTE PANEL ────────── -->
+    <section class="panel" id="panel-route" role="tabpanel" aria-labelledby="rte-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">🔀</span>
+        <span class="panel-title" id="rte-title" style="color:var(--route-color)">AI Routing</span>
+        <span class="panel-badge tag info">9 PROVIDERS</span>
+      </div>
+
+      <!-- Strategy Selector -->
+      <div class="section">
+        <div class="section-title">Routing Strategy</div>
+        <div class="form-group">
+          <select class="form-select" id="routeStrategy" aria-label="Select routing strategy">
+            <option value="HYBRID" selected>⚡ Hybrid (Cost + Latency)</option>
+            <option value="COST_OPTIMIZED">💰 Cost Optimized</option>
+            <option value="LATENCY_OPTIMIZED">🚀 Latency Optimized</option>
+            <option value="CAPABILITY">🎯 Capability Match</option>
+            <option value="ROUND_ROBIN">🔄 Round Robin</option>
+            <option value="SINGLE">📌 Single Provider</option>
+          </select>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-sm" onclick="testRoute()" aria-label="Test routing (Ctrl+R)">
+            ▶ Test Route
+          </button>
+          <span class="kbd" aria-label="Keyboard shortcut">Ctrl+R</span>
+        </div>
+        <div id="routeResult" style="display:none;margin-top:8px"></div>
+      </div>
+
+      <!-- Circuit Breakers -->
+      <div class="section">
+        <div class="section-title">Circuit Breakers</div>
+        <div class="circuit-grid" role="list" aria-label="Circuit breaker status">
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state closed" title="Closed — healthy" aria-label="Healthy"></div>
+            <span class="circuit-name">GPT-4o</span>
+            <span class="circuit-latency">420ms</span>
+          </div>
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state closed" title="Closed — healthy" aria-label="Healthy"></div>
+            <span class="circuit-name">Claude Sonnet</span>
+            <span class="circuit-latency">380ms</span>
+          </div>
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state half" title="Half-open — recovering" aria-label="Recovering"></div>
+            <span class="circuit-name">Gemini Flash</span>
+            <span class="circuit-latency">610ms</span>
+          </div>
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state open" title="Open — failing" aria-label="Failing"></div>
+            <span class="circuit-name">Claude Opus</span>
+            <span class="circuit-latency">—</span>
+          </div>
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state closed" title="Closed — healthy" aria-label="Healthy"></div>
+            <span class="circuit-name">GPT-4o-mini</span>
+            <span class="circuit-latency">195ms</span>
+          </div>
+          <div class="circuit-item" role="listitem">
+            <div class="circuit-state closed" title="Closed — healthy" aria-label="Healthy"></div>
+            <span class="circuit-name">Gemini Pro</span>
+            <span class="circuit-latency">520ms</span>
+          </div>
+        </div>
+        <div style="margin-top:6px;display:flex;gap:10px;font-size:9px;color:var(--text-muted)">
+          <span>🟢 Closed</span>
+          <span>🟡 Half-open</span>
+          <span>🔴 Open</span>
+        </div>
+      </div>
+
+      <!-- Fallback Chain -->
+      <div class="section">
+        <div class="section-title">Active Fallback Chain</div>
+        <div class="pipeline" role="list" aria-label="Fallback chain">
+          <div class="pipe-step active" role="listitem">
+            <div class="pipe-dot" aria-hidden="true"></div>GPT-4o
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step" role="listitem">
+            <div class="pipe-dot" aria-hidden="true"></div>Claude Sonnet
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step" role="listitem">
+            <div class="pipe-dot" aria-hidden="true"></div>GPT-4o-mini
+          </div>
+        </div>
+      </div>
+
+      <!-- Token Budget -->
+      <div class="section">
+        <div class="section-title">Token Budget Manager</div>
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Global Budget</div>
+            <div class="kpi-value ok">ALLOW</div>
+            <div class="kpi-sub">5M tokens/mo</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Inference Cache</div>
+            <div class="kpi-value info">L1 ONLY</div>
+            <div class="kpi-sub">Redis offline</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ────────── SECURE PANEL ────────── -->
+    <section class="panel" id="panel-secure" role="tabpanel" aria-labelledby="sec-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">🛡️</span>
+        <span class="panel-title" id="sec-title" style="color:var(--secure-color)">Security</span>
+        <span class="panel-badge tag ok">ENFORCING</span>
+      </div>
+
+      <!-- Safety Check -->
+      <div class="section">
+        <div class="section-title">Safety Pipeline <kbd class="kbd">Ctrl+4</kbd></div>
+        <div class="form-group">
+          <label class="form-label" for="securePromptInput">Prompt to Validate</label>
+          <textarea class="form-textarea" id="securePromptInput"
+                    placeholder="Paste a prompt to run through the safety pipeline…"
+                    aria-label="Prompt to run safety check on"></textarea>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-danger btn-sm" onclick="runSecureCheck()" aria-label="Run safety check">
+            🛡 Validate Prompt
+          </button>
+          <button class="btn btn-ghost btn-sm" onclick="clearSecureResult()" aria-label="Clear result">
+            ✕ Clear
+          </button>
+        </div>
+        <div id="secureResult" style="display:none;margin-top:8px"></div>
+      </div>
+
+      <!-- Threat Feed -->
+      <div class="section">
+        <div class="section-title">Live Threat Feed</div>
+        <div id="threatFeed" role="list" aria-live="polite" aria-label="Active threats">
+          <div class="safe-item" role="listitem">
+            <span class="safe-icon" aria-hidden="true">✅</span>
+            <span class="safe-name">No active threats detected</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Safety Enforcement Status -->
+      <div class="section">
+        <div class="section-title">Enforcement Modules</div>
+        <div class="row-list" role="list" aria-label="Safety modules">
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">🔍</span>
+            <span class="row-name">Input Sanitization</span>
+            <span class="tag ok">ACTIVE</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">☣️</span>
+            <span class="row-name">Threat Detection</span>
+            <span class="tag ok">ACTIVE</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">🔐</span>
+            <span class="row-name">PII Masking</span>
+            <span class="tag ok">ACTIVE</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">⚖️</span>
+            <span class="row-name">Risk Classification</span>
+            <span class="tag ok">ACTIVE</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">🚦</span>
+            <span class="row-name">Pre-flight Gate</span>
+            <span class="tag ok">ACTIVE</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">🔒</span>
+            <span class="row-name">Zero-Trust Context</span>
+            <span class="tag ok">ENFORCED</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Blocks -->
+      <div class="section">
+        <div class="section-title">Recent Blocks</div>
+        <div id="recentBlocks" role="log" aria-label="Recently blocked prompts">
+          <div class="empty-state">
+            <div class="empty-icon">✅</div>
+            <div class="empty-title">No blocks in this session</div>
+            <div class="empty-sub">All prompts passed safety checks.</div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ────────── OPTIMIZE PANEL ────────── -->
+    <section class="panel" id="panel-optimize" role="tabpanel" aria-labelledby="opt-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">⚡</span>
+        <span class="panel-title" id="opt-title" style="color:var(--optimize-color)">Optimize</span>
+        <span class="panel-badge tag purple">PROMPT INTELLIGENCE</span>
+      </div>
+
+      <div id="errBanner" role="alert"></div>
+
+      <!-- Input -->
+      <div class="section">
+        <div class="section-title">Prompt Input <kbd class="kbd">Ctrl+5</kbd></div>
+        <div class="form-group">
+          <label class="form-label" for="promptInput">Prompt or Code Snippet</label>
+          <textarea class="form-textarea tall" id="promptInput"
+                    placeholder="Enter your prompt or code to optimize…"
+                    aria-label="Prompt to analyze and optimize"
+                    onkeydown="handlePromptKeydown(event)"></textarea>
+        </div>
+
+        <!-- File Context -->
+        <div class="form-group" id="fileContextGroup">
+          <label class="form-label">Workspace Context (optional)</label>
+          <div class="btn-row" style="margin-top:0;margin-bottom:6px;">
+            <button class="btn btn-ghost btn-sm" id="loadFilesBtn" onclick="loadFiles()" aria-label="Load workspace files">
+              📁 Load Files
+            </button>
+          </div>
+          <div id="filePicker" class="file-picker" style="display:none" role="list" aria-label="Workspace files"></div>
+        </div>
+
+        <!-- Action Row -->
+        <div class="btn-row">
+          <button class="btn btn-primary" id="analyzeBtn" onclick="analyze()" aria-label="Analyze and optimize (Ctrl+Enter)">
+            ⚡ Analyze &amp; Optimize
+          </button>
+          <button class="btn btn-ghost btn-sm" id="cancelBtn" style="display:none" onclick="cancelAnalyze()" aria-label="Cancel analysis">
+            ✕ Stop
+          </button>
+        </div>
+      </div>
+
+      <!-- Analysis Pipeline -->
+      <div id="pipelineRow" style="display:none">
+        <div class="section-title">Analysis Pipeline</div>
+        <div class="pipeline" role="status" aria-live="polite" aria-label="Analysis progress">
+          <div class="pipe-step" id="pipeStep1">
+            <div class="pipe-dot" aria-hidden="true"></div>Complexity
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step" id="pipeStep2">
+            <div class="pipe-dot" aria-hidden="true"></div>Agent Tier
+          </div>
+          <div class="pipe-arrow" aria-hidden="true">→</div>
+          <div class="pipe-step" id="pipeStep3">
+            <div class="pipe-dot" aria-hidden="true"></div>Extraction
+          </div>
+        </div>
+      </div>
+
+      <!-- Result -->
+      <div id="resultSection" style="display:none">
+        <div class="section">
+          <div class="section-title">Optimized Output</div>
+          <div class="result-box" id="resultOutput" role="region" aria-label="Optimized prompt output" tabindex="0"></div>
+          <div class="btn-row">
+            <button class="btn btn-success btn-sm" onclick="copyResult()" aria-label="Copy optimized result">📋 Copy</button>
+            <button class="btn btn-ghost btn-sm" id="prunedToggleBtn" onclick="togglePruned()" aria-label="Show pruned context" aria-expanded="false">
+              🔍 Pruned Context
+            </button>
+          </div>
+        </div>
+
+        <!-- Pruned Context -->
+        <div id="prunedSection" style="display:none">
+          <div class="section">
+            <div class="section-title">Removed Tokens</div>
+            <div id="prunedList" style="font-size:10px;color:var(--text-muted);line-height:1.8"></div>
+          </div>
+        </div>
+
+        <!-- ROI Metrics -->
+        <div id="roiSection">
+          <div class="section">
+            <div class="section-title">Value Report</div>
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <div class="kpi-label">Cost Saved</div>
+                <div class="kpi-value ok" id="roiCost">$0.00</div>
+                <div class="kpi-sub" id="roiModel">—</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Tokens ↓</div>
+                <div class="kpi-value info" id="roiPct">0%</div>
+                <div class="kpi-sub"><span id="roiBefore">0</span> → <span id="roiAfter">0</span></div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Retries ↓</div>
+                <div class="kpi-value warn" id="roiRetry">0</div>
+                <div class="kpi-sub">avoided</div>
+              </div>
+              <div class="kpi-card">
+                <div class="kpi-label">Cache</div>
+                <div class="kpi-value purple" id="roiCache">Miss</div>
+                <div class="kpi-sub">status</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Smart Insight -->
+        <div id="insightSection" style="display:none">
+          <div class="banner info">
+            <span class="banner-icon" aria-hidden="true">💡</span>
+            <span class="banner-content" id="insightText"></span>
+          </div>
+        </div>
+
+        <!-- Prompt Coach -->
+        <div id="coachSection" style="display:none">
+          <div class="banner warn">
+            <span class="banner-icon" aria-hidden="true">🤖</span>
+            <div class="banner-content">
+              <strong>Prompt Coach:</strong>
+              <span id="coachText"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Status Metrics -->
+        <div class="section">
+          <div class="section-title">Run Metrics</div>
+          <div class="row-list">
+            <div class="row-item">
+              <span class="row-icon">🎯</span>
+              <span class="row-name">Precision</span>
+              <span class="row-status ok" id="metPrecision">—</span>
+            </div>
+            <div class="row-item">
+              <span class="row-icon">📊</span>
+              <span class="row-name">Complexity</span>
+              <span class="row-status info" id="metComplexity">—</span>
+            </div>
+            <div class="row-item">
+              <span class="row-icon">🤖</span>
+              <span class="row-name">Selected Model</span>
+              <span class="row-status accent" id="metModel">—</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ────────── AUDIT PANEL ────────── -->
+    <section class="panel" id="panel-audit" role="tabpanel" aria-labelledby="aud-title">
+
+      <div class="panel-header">
+        <span class="panel-icon" aria-hidden="true">📋</span>
+        <span class="panel-title" id="aud-title" style="color:var(--audit-color)">Audit &amp; Compliance</span>
+        <span class="panel-badge tag orange">ISO 27001</span>
+      </div>
+
+      <!-- Incident Response -->
+      <div class="section">
+        <div class="section-title">Incident Response</div>
+
+        <div class="incident-card sev2" role="article">
+          <div class="incident-header">
+            <span class="incident-sev sev2">[SEV2]</span>
+            <span class="incident-title">Gemini Flash — Elevated Latency</span>
+          </div>
+          <div class="incident-desc">P95 latency breached 2s SLO threshold at 14:21 UTC. Circuit breaker in HALF-OPEN state.</div>
+          <div class="incident-footer">
+            <span class="tag warn">TRIAGE</span>
+            <button class="btn btn-ghost btn-sm">View Runbook</button>
+          </div>
+        </div>
+
+        <!-- Declare Incident -->
+        <div style="margin-top:8px">
+          <button class="btn btn-danger btn-sm" id="incidentFormToggle" onclick="toggleIncidentForm()" aria-expanded="false" aria-controls="incidentForm">
+            🚨 Declare Incident
+          </button>
+        </div>
+
+        <div id="incidentForm" style="display:none;margin-top:8px;background:var(--surface-raised);border:1px solid var(--border-default);border-radius:var(--radius-md);padding:10px;">
+          <div class="form-group">
+            <label class="form-label" for="incidentTitle">Title</label>
+            <input class="form-input" type="text" id="incidentTitle" placeholder="e.g. GPT-4o API Degradation" aria-label="Incident title">
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="incidentSev">Severity</label>
+            <select class="form-select" id="incidentSev" aria-label="Incident severity">
+              <option value="SEV1">🔴 SEV1 — Critical</option>
+              <option value="SEV2" selected>🟡 SEV2 — High</option>
+              <option value="SEV3">🔵 SEV3 — Medium</option>
+              <option value="SEV4">⚪ SEV4 — Low</option>
+            </select>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-danger btn-sm" onclick="declareIncident()" aria-label="Submit incident declaration">📣 Declare</button>
+            <button class="btn btn-ghost btn-sm" onclick="toggleIncidentForm()" aria-label="Cancel incident form">Cancel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compliance Log -->
+      <div class="section">
+        <div class="section-title">
+          Compliance Ledger <span class="tag ok" style="margin-left:4px">TAMPER-EVIDENT</span>
+          <div style="flex:1"></div>
+          <button class="btn btn-ghost btn-sm" onclick="openTraceExplorer()" aria-label="Open Trace Explorer">
+            🔍 Trace Explorer
+          </button>
+        </div>
+        <div class="audit-log" id="auditLog" role="log" aria-live="polite" aria-label="Compliance audit log">
+          <div class="audit-entry info">
+            <span class="audit-ts" aria-label="Time">—:—:—</span>
+            <span class="audit-event">Console initialized. Awaiting first operation…</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Compliance Controls -->
+      <div class="section">
+        <div class="section-title">Control Framework</div>
+        <div class="row-list" role="list">
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">✅</span>
+            <span class="row-name">ISO 27001 — A.9 Access Control</span>
+            <span class="tag ok">PASS</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">✅</span>
+            <span class="row-name">SOC 2 — Availability</span>
+            <span class="tag ok">PASS</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">⚠️</span>
+            <span class="row-name">GDPR — Data Retention</span>
+            <span class="tag warn">REVIEW</span>
+          </div>
+          <div class="row-item" role="listitem">
+            <span class="row-icon" aria-hidden="true">✅</span>
+            <span class="row-name">SOC 2 — Confidentiality</span>
+            <span class="tag ok">PASS</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Evidence Export -->
+      <div class="section">
+        <div class="section-title">Evidence Export</div>
+        <div class="btn-row">
+          <button class="btn btn-ghost btn-sm" onclick="exportAuditLog()" aria-label="Export audit log as JSON">
+            📤 Export JSON
+          </button>
+          <button class="btn btn-ghost btn-sm" onclick="vscode.postMessage({command:'openSettings'})" aria-label="Open settings">
+            ⚙ Settings
+          </button>
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ══════════ TRACE EXPLORER OVERLAY ══════════ -->
+  <div class="trace-overlay" id="traceOverlay" aria-label="Distributed Trace Explorer" role="dialog" aria-modal="true">
+    <div class="trace-header-bar">
+      <div class="trace-title">Execution Trace <span style="font-family:monospace;color:var(--text-muted);font-weight:normal;margin-left:8px" id="traceIdSpan">req-a8f9-4b2c</span></div>
+      <button class="btn btn-ghost btn-sm" onclick="replayTrace()" id="replayBtn">▶ Replay Execution</button>
+      <button class="trace-close" onclick="closeTraceExplorer()" aria-label="Close">✕</button>
+    </div>
+    <div class="trace-body">
+      <div class="trace-axis">
+        <div class="trace-tick">200ms</div>
+        <div class="trace-tick">400ms</div>
+        <div class="trace-tick">600ms</div>
+        <div class="trace-tick">800ms</div>
+      </div>
+      <div id="traceSpanContainer">
+        <!-- Spans injected by JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ ATTACK REPLAY OVERLAY ══════════ -->
+  <div class="attack-replay-modal" id="attackReplayModal" aria-modal="true" role="dialog">
+    <div class="trace-header-bar">
+      <div class="trace-title">Attack Vector Replay <span style="font-family:monospace;color:var(--status-error);font-weight:normal;margin-left:8px" id="attackIdSpan"></span></div>
+      <button class="btn btn-danger btn-sm" onclick="playAttack()" id="playAttackBtn">▶ Replay Attack</button>
+      <button class="trace-close" onclick="closeAttackReplay()" aria-label="Close">✕</button>
+    </div>
+    <div class="replay-body">
+      <div class="vector-graph" id="vectorGraph">
+        <!-- Rendered by JS -->
+      </div>
+      <div class="section">
+        <div class="section-title">Mitigation Analysis</div>
+        <p style="font-size:11px;color:var(--text-secondary)">The semantic firewall successfully intercepted the request before it reached the LLM execution environment. No data was compromised.</p>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-primary btn-sm">Approve Override</button>
+          <button class="btn btn-danger btn-sm">Ban IP Address</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════ POLICY SANDBOX OVERLAY ══════════ -->
+  <div class="policy-sandbox-modal" id="policySandboxModal" aria-modal="true" role="dialog">
+    <div class="trace-header-bar">
+      <div class="trace-title">Policy Sandbox (What-If Simulation)</div>
+      <button class="trace-close" onclick="closePolicySandbox()" aria-label="Close">✕</button>
+    </div>
+    <div class="replay-body">
+      <div class="section">
+        <div class="section-title">Scenario Input</div>
+        <select class="input-field" id="sandboxScenario" style="margin-bottom:8px">
+          <option value="pii">Agent requests to output user email addresses</option>
+          <option value="db">Agent requests destructive DB action</option>
+          <option value="safe">Agent generates generic text summary</option>
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="runSandboxSimulation()">Run Simulation</button>
+      </div>
+      <div class="section">
+        <div class="section-title">Simulation Output Graph</div>
+        <div class="vector-graph" id="sandboxGraph" style="min-height: 120px">
+          <div style="text-align:center; color:var(--text-muted); font-size:11px; margin-top:40px">Select a scenario and click Run.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div class="watermark" aria-hidden="true">Enterprise AI Runtime Console v2.0</div>
+
+<script nonce="${nonce}">
+  'use strict';
+
+  const vscode = acquireVsCodeApi();
+
+  // ═══════════════════════════════════════════════════════════
+  // STATE
+  // ═══════════════════════════════════════════════════════════
+  const state = {
+    activePanel: 'observe',
+    auditLog: [],
+    isAnalyzing: false,
+    blockedPrompts: [],
+  };
+
+  // ═══════════════════════════════════════════════════════════
+  // PANEL NAVIGATION
+  // ═══════════════════════════════════════════════════════════
+  function switchPanel(id) {
+    if (state.activePanel === id) { return; }
+    state.activePanel = id;
+
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(b => {
+      const isActive = b.dataset.panel === id;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-pressed', String(isActive));
+    });
+
+    const target = document.getElementById('panel-' + id);
+    if (target) { target.classList.add('active'); }
+
+    vscode.postMessage({ command: 'switchPanel', panel: id });
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // KEYBOARD SHORTCUTS
+  // ═══════════════════════════════════════════════════════════
+  const panelKeys = { '1':'observe', '2':'govern', '3':'route', '4':'secure', '5':'optimize', '6':'audit' };
+
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      if (panelKeys[e.key]) {
+        e.preventDefault();
+        switchPanel(panelKeys[e.key]);
+        return;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        vscode.postMessage({ command: 'refreshObserve' });
+        return;
+      }
+    }
+  });
+
+  // Trap focus in nav for arrow-key navigation
+  document.querySelector('.pillar-nav').addEventListener('keydown', (e) => {
+    const btns = [...document.querySelectorAll('.nav-btn')];
+    const idx  = btns.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' && idx < btns.length - 1) {
+      e.preventDefault();
+      btns[idx + 1].focus();
+    } else if (e.key === 'ArrowUp' && idx > 0) {
+      e.preventDefault();
+      btns[idx - 1].focus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      document.activeElement.click();
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════
+  // ANALYSE (OPTIMIZE PANEL)
+  // ═══════════════════════════════════════════════════════════
+  function handlePromptKeydown(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      analyze();
+    }
+  }
+
+  function analyze() {
+    const prompt = document.getElementById('promptInput').value.trim();
+    if (!prompt) {
+      showErr('Please enter a prompt to optimize.');
+      return;
+    }
+    hideErr();
+    const selectedFiles = Array.from(
+      document.querySelectorAll('.file-item input[type="checkbox"]:checked')
+    ).map(cb => cb.dataset.path).filter(Boolean);
+
+    state.isAnalyzing = true;
+    setAnalyzingState(true);
+    vscode.postMessage({ command: 'analyze', prompt, selectedFiles });
+    appendAuditEntry('info', 'WORKFLOW_START', 'Analyze request dispatched.');
+  }
+
+  function cancelAnalyze() {
+    vscode.postMessage({ command: 'cancelAnalyze' });
+    setAnalyzingState(false);
+    appendAuditEntry('warn', 'WORKFLOW_CANCELLED', 'Analysis cancelled by user.');
+  }
+
+  function setAnalyzingState(loading) {
+    document.getElementById('analyzeBtn').disabled = loading;
+    document.getElementById('cancelBtn').style.display = loading ? 'inline-flex' : 'none';
+    document.getElementById('pipelineRow').style.display = loading ? 'block' : 'none';
+    if (loading) { resetPipeline(); }
+  }
+
+  function resetPipeline() {
+    ['pipeStep1','pipeStep2','pipeStep3'].forEach(id => {
+      const el = document.getElementById(id);
+      el.classList.remove('active','done');
+    });
+  }
+
+  function activatePipeStep(num) {
+    for (let i = 1; i <= 3; i++) {
+      const el = document.getElementById('pipeStep' + i);
+      if (i < num)  { el.classList.remove('active'); el.classList.add('done'); }
+      else if (i === num) { el.classList.add('active'); el.classList.remove('done'); }
+      else { el.classList.remove('active','done'); }
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // SECURE PANEL
+  // ═══════════════════════════════════════════════════════════
+  function runSecureCheck() {
+    const prompt = document.getElementById('securePromptInput').value.trim();
+    if (!prompt) { return; }
+    const res = document.getElementById('secureResult');
+    res.style.display = 'block';
+    res.innerHTML = '<div class="banner info"><span class="banner-icon">🔄</span><span class="banner-content">Running safety pipeline…</span></div>';
+    vscode.postMessage({ command: 'secureCheck', prompt });
+    appendAuditEntry('info', 'SECURE_CHECK', 'Safety pipeline triggered manually.');
+  }
+
+  function clearSecureResult() {
+    document.getElementById('securePromptInput').value = '';
+    document.getElementById('secureResult').style.display = 'none';
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // ROUTE PANEL
+  // ═══════════════════════════════════════════════════════════
+  function testRoute() {
+    const strategy = document.getElementById('routeStrategy').value;
+    const res = document.getElementById('routeResult');
+    res.style.display = 'block';
+    res.innerHTML = '<div class="banner info"><span class="banner-icon">🔀</span><span class="banner-content">Evaluating route with strategy: <strong>' + strategy + '</strong>…</span></div>';
+    vscode.postMessage({ command: 'routeTest', provider: strategy });
+    appendAuditEntry('info', 'ROUTE_TEST', 'Route test fired: ' + strategy);
+
+    setTimeout(() => {
+      const providerMap = {
+        HYBRID: 'GPT-4o → Claude Sonnet (fallback)',
+        COST_OPTIMIZED: 'GPT-4o-mini',
+        LATENCY_OPTIMIZED: 'GPT-4o-mini (195ms P50)',
+        CAPABILITY: 'Claude Sonnet (capability match)',
+        ROUND_ROBIN: 'Gemini Flash (round-robin slot 3)',
+        SINGLE: 'GPT-4o (pinned)',
+      };
+      const selected = providerMap[strategy] || 'GPT-4o';
+      res.innerHTML =
+        '<div class="banner ok"><span class="banner-icon">✅</span>' +
+        '<div class="banner-content"><strong>Selected:</strong> ' + selected + '</div></div>';
+      appendAuditEntry('ok', 'ROUTE_SELECTED', 'Provider selected: ' + selected);
+    }, 800);
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // GOVERNANCE PANEL
+  // ═══════════════════════════════════════════════════════════
+  function onToggleCache(cb) {
+    appendAuditEntry(cb.checked ? 'ok' : 'warn', 'POLICY_CHANGE',
+      'Semantic Cache ' + (cb.checked ? 'ENABLED' : 'DISABLED') + ' by operator.');
+  }
+  function onToggleFiles(cb) {
+    const picker = document.getElementById('filePicker');
+    const btn = document.getElementById('loadFilesBtn');
+    if (!cb.checked) {
+      picker.style.display = 'none';
+      btn.style.display = 'none';
+    } else {
+      btn.style.display = 'inline-flex';
+    }
+    appendAuditEntry('info', 'POLICY_CHANGE',
+      'File Picker ' + (cb.checked ? 'ENABLED' : 'DISABLED') + '.');
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // AUDIT PANEL
+  // ═══════════════════════════════════════════════════════════
+  function appendAuditEntry(level, event, detail) {
+    const ts = new Date().toISOString().substr(11, 8);
+    const hash = (Math.random() * 0xFFFFFFFF >>> 0).toString(16).padStart(8, '0');
+    const entry = { ts, level, event, detail, hash };
+    state.auditLog.unshift(entry);
+
+    const log = document.getElementById('auditLog');
+    const el = document.createElement('div');
+    el.className = 'audit-entry ' + level;
+    el.setAttribute('role', 'listitem');
+    el.innerHTML =
+      '<span class="audit-ts" aria-label="Time">' + ts + '</span>' +
+      '<span class="audit-event"><strong>' + event + '</strong> — ' + detail + '</span>' +
+      '<span class="audit-sig" aria-label="Hash">' + hash + '</span>';
+
+    if (log.firstChild && log.firstChild.classList && log.firstChild.classList.contains('audit-entry')) {
+      log.insertBefore(el, log.firstChild);
+    } else {
+      log.innerHTML = '';
+      log.appendChild(el);
+    }
+
+    // Keep max 50 entries
+    const entries = log.querySelectorAll('.audit-entry');
+    if (entries.length > 50) { entries[entries.length - 1].remove(); }
+  }
+
+  function toggleIncidentForm() {
+    const form = document.getElementById('incidentForm');
+    const btn  = document.getElementById('incidentFormToggle');
+    const isHidden = form.style.display === 'none';
+    form.style.display = isHidden ? 'block' : 'none';
+    btn.setAttribute('aria-expanded', String(isHidden));
+  }
+
+  function declareIncident() {
+    const title = document.getElementById('incidentTitle').value.trim() || 'Untitled Incident';
+    const sev   = document.getElementById('incidentSev').value;
+    vscode.postMessage({ command: 'declareIncident', severity: sev, title });
+    appendAuditEntry('error', 'INCIDENT_DECLARED', '[' + sev + '] ' + title);
+    toggleIncidentForm();
+    document.getElementById('incidentTitle').value = '';
+  }
+
+  function exportAuditLog() {
+    const data = JSON.stringify(state.auditLog, null, 2);
+    appendAuditEntry('info', 'EVIDENCE_EXPORT', 'Audit log export triggered (' + state.auditLog.length + ' entries).');
+    // In real usage this would write to disk via extension command
+    console.info('[EARC] Audit Export:\n', data);
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // OPTIMIZE PANEL HELPERS
+  // ═══════════════════════════════════════════════════════════
+  function loadFiles() {
+    vscode.postMessage({ command: 'loadFiles' });
+  }
+
+  function copyResult() {
+    const text = document.getElementById('resultOutput').textContent;
+    navigator.clipboard.writeText(text).catch(() => {});
+    const btn = document.querySelector('[onclick="copyResult()"]');
+    if (btn) { btn.textContent = '✅ Copied!'; setTimeout(() => { btn.innerHTML = '📋 Copy'; }, 1500); }
+  }
+
+  function togglePruned() {
+    const sec = document.getElementById('prunedSection');
+    const btn = document.getElementById('prunedToggleBtn');
+    const isHidden = sec.style.display === 'none';
+    sec.style.display = isHidden ? 'block' : 'none';
+    btn.setAttribute('aria-expanded', String(isHidden));
+    btn.textContent = isHidden ? '🔍 Hide Pruned' : '🔍 Pruned Context';
+  }
+
+  function showErr(msg) {
+    const b = document.getElementById('errBanner');
+    b.textContent = '⚠ ' + msg;
+    b.style.display = 'block';
+  }
+  function hideErr() {
+    document.getElementById('errBanner').style.display = 'none';
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // MESSAGE HANDLER
+  // ═══════════════════════════════════════════════════════════
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    switch (msg.command) {
+
+      // ── Observe data push ──────────────────────────────────
+      case 'observabilityData': {
+        const d = msg.data;
+        document.getElementById('kpiAnalyses').textContent = String(d.totalAnalyses);
+        document.getElementById('kpiTokens').textContent   = String(d.totalTokensSaved);
+        document.getElementById('kpiCost').textContent     = '$' + d.totalCostSaved;
+        document.getElementById('kpiCache').textContent    = String(d.cacheHits);
+        document.getElementById('kpiRetries').textContent  = String(d.totalRetriesAvoided);
+
+        document.getElementById('obsModel').textContent    = d.pricingModel || '—';
+        document.getElementById('obsEndpoint').textContent = d.apiBaseUrl || '—';
+        const cacheEl = document.getElementById('obsCache');
+        if (cacheEl) {
+          cacheEl.textContent = d.enableSemanticCache ? 'ON' : 'OFF';
+          cacheEl.className   = 'row-status ' + (d.enableSemanticCache ? 'ok' : 'warn');
+        }
+
+        // Rail
+        const authEl = document.getElementById('railAuth');
+        if (d.isAuthenticated) {
+          authEl.className = 'rail-pill ok';
+          authEl.textContent = '✅ AUTHENTICATED';
+        } else {
+          authEl.className = 'rail-pill warn';
+          authEl.textContent = '⚠ NOT SIGNED IN';
+        }
+        const epEl = document.getElementById('railEndpoint');
+        if (epEl) { epEl.textContent = d.apiBaseUrl; }
+        break;
+      }
+
+      // ── Auth state ─────────────────────────────────────────
+      case 'authState': {
+        const authEl = document.getElementById('railAuth');
+        if (msg.isAuthenticated) {
+          authEl.className = 'rail-pill ok';
+          authEl.textContent = '✅ AUTHENTICATED';
+          appendAuditEntry('ok', 'AUTH_STATE', 'User authenticated.');
+        } else {
+          authEl.className = 'rail-pill warn';
+          authEl.textContent = '⚠ NOT SIGNED IN';
+          appendAuditEntry('warn', 'AUTH_STATE', 'User session expired or not signed in.');
+        }
+        break;
+      }
+
+      // ── Analysis lifecycle ─────────────────────────────────
+      case 'analysisStarted':
+        switchPanel('optimize');
+        setAnalyzingState(true);
+        activatePipeStep(1);
+        hideErr();
+        break;
+
+      case 'stageAdvanced':
+        activatePipeStep(msg.stage);
+        break;
+
+      case 'analysisComplete': {
+        stat

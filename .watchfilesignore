@@ -1,0 +1,70 @@
+# Watchfiles ignore patterns for uvicorn --reload
+# Prevents the dev server from reloading on non-source-file changes
+
+# Python caches
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+
+# Version control
+.git
+
+# Virtual environments
+.venv
+.venv-1
+*.egg-info
+
+# Build artifacts
+dist
+build
+htmlcov
+
+# Logs — high-churn, never trigger reloads
+*.log
+api.log
+logs/
+
+# Databases and WAL files — SQLite/Postgres write constantly
+*.sqlite
+*.db
+*.db-shm
+*.db-wal
+app.db
+app.db-shm
+app.db-wal
+test.db
+test.db-wal
+test.db-shm
+database.db
+prompt_intelligence.db
+test_prompt_intelligence.db
+
+# Test artifacts
+.pytest_cache
+.pytest-tmp
+pytest_out.txt
+test_final*.txt
+test_output.txt
+errors.txt
+redis_test_output.txt
+matrix_auth_run.log
+
+# Frontend (managed by Vite, not uvicorn)
+frontend/
+node_modules/
+
+# Scratch / temp
+scratch/
+*.tmp
+
+# Tooling caches
+.mypy_cache
+.semgrep
+.zap
+.vscode
+
+# Diagnostic scripts (read-only helpers, no app logic)
+diag_env.py
+fix_arrows.py
+analyze_results.py

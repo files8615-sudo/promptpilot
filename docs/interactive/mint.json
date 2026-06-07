@@ -1,0 +1,59 @@
+{
+  "name": "Prompt Intelligence Enterprise",
+  "logo": {
+    "dark": "/logo/dark.svg",
+    "light": "/logo/light.svg"
+  },
+  "favicon": "/favicon.svg",
+  "colors": {
+    "primary": "#6366F1",
+    "light": "#818CF8",
+    "dark": "#4F46E5",
+    "anchors": {
+      "from": "#6366F1",
+      "to": "#818CF8"
+    }
+  },
+  "topbarLinks": [
+    {
+      "name": "Support",
+      "url": "mailto:support@prompt-intel.com"
+    }
+  ],
+  "topbarCtaButton": {
+    "name": "Dashboard",
+    "url": "https://app.prompt-intel.com"
+  },
+  "anchors": [
+    {
+      "name": "API Reference",
+      "icon": "rectangle-terminal",
+      "url": "api-reference"
+    },
+    {
+      "name": "Interactive Playground",
+      "icon": "flask",
+      "url": "playground"
+    }
+  ],
+  "navigation": [
+    {
+      "group": "Getting Started",
+      "pages": [
+        "introduction",
+        "quickstart"
+      ]
+    },
+    {
+      "group": "Interactive Tools",
+      "pages": [
+        "tools/trace-explorer",
+        "tools/policy-playground"
+      ]
+    }
+  ],
+  "footerSocials": {
+    "x": "https://x.com/promptintel",
+    "github": "https://github.com/promptintel"
+  }
+}

@@ -1,0 +1,79 @@
+# ────────────────────────────────────────────────────────────────
+# Istio Control Plane — IstioOperator + Strict mTLS
+# ────────────────────────────────────────────────────────────────
+# Install Istio first:
+#   istioctl install -f k8s/istio/00-istio-control-plane.yaml --verify
+# ────────────────────────────────────────────────────────────────
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: universal-ai-mesh
+  namespace: istio-system
+spec:
+  profile: default
+  meshConfig:
+    # Global default: STRICT mTLS — every pod-to-pod call must present a cert.
+    # A compromised API pod literally cannot open a TCP connection to Redis
+    # without a valid Istio-issued SPIFFE certificate.
+    defaultConfig:
+      proxyStatsMatcher:
+        inclusionRegexps:
+          - ".*circuit_breakers.*"
+          - ".*outlier_detection.*"
+          - ".*upstream_rq_retry.*"
+          - ".*upstream_cx_total.*"
+    enablePrometheusMerge: true
+    # Access logging to stdout for all services
+    accessLogFile: /dev/stdout
+    accessLogEncoding: JSON
+    outboundTrafficPolicy:
+      mode: REGISTRY_ONLY   # Block all traffic to unregistered external hosts
+
+  values:
+    global:
+      # Certificates issued by the Istio CA (SPIFFE-compatible)
+      # In production, replace with Vault PKI or cloud-managed CA
+      caAddress: ""
+      proxy:
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+    pilot:
+      autoscaleMin: 2
+      autoscaleMax: 5
+      resources:
+        requests:
+          cpu: 500m
+          memory: 2Gi
+        limits:
+          cpu: 1000m
+          memory: 4Gi
+
+---
+# ── NAMESPACE-WIDE: Strict mTLS PeerAuthentication ──────────────
+# This is the core Zero-Trust enforcement object.
+# Effect: Any pod WITHOUT a valid Istio sidecar certificate will have
+# its connection REJECTED — not downgraded, REJECTED.
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: strict-mtls
+  namespace: universal-ai
+spec:
+  mtls:
+    mode: STRICT
+
+---
+# ── AuthorizationPolicy: default DENY all ───────────────────────
+# Zero-Trust baseline: deny everything, then selectively allow.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: universal-ai
+spec:
+  {}   # Empty spec = deny all traffic in namespace

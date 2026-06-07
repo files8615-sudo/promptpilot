@@ -1,0 +1,46 @@
+# ────────────────────────────────────────────────────────────────
+# ConfigMap — Non-secret application configuration
+# ────────────────────────────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prompt-config
+  namespace: universal-ai
+data:
+  ENV: "production"
+  LOG_LEVEL: "warning"
+  DB_POOL_SIZE: "20"
+  DB_MAX_OVERFLOW: "10"
+  DB_POOL_TIMEOUT_SECONDS: "10"
+  DB_POOL_RECYCLE_SECONDS: "1800"
+  MAX_OUTPUT_LENGTH: "40000"
+  AGENT_RUN_TIMEOUT_SECONDS: "20"
+  MAX_ACTIVE_JOBS_PER_USER: "8"
+  MAX_QUEUE_OLDEST_AGE_SECONDS: "45"
+  LITTLE_LAW_LAMBDA: "20.0"
+  LITTLE_LAW_W: "30.0"
+  AIMD_STEP: "10"
+  AIMD_DECREASE_FACTOR: "0.875"
+  # Database URLs are set via Secret (prompt-secrets)
+  # Redis URLs are set via Secret (prompt-secrets)
+---
+# ── ExternalSecret (optional: use with External Secrets Operator)
+# This is a template — replace with your actual secret store config
+apiVersion: v1
+kind: Secret
+metadata:
+  name: prompt-secrets
+  namespace: universal-ai
+type: Opaque
+stringData:
+  # These should be managed via GCP Secret Manager + External Secrets Operator
+  # or populated manually via `kubectl create secret`
+  DATABASE_URL: "postgresql://appuser:CHANGE_ME@localhost:5432/prompt_intel"
+  DATABASE_READONLY_URL: "postgresql://appuser:CHANGE_ME@localhost:5432/prompt_intel"
+  REDIS_QUEUE_URL: "redis://QUEUE_HOST:6379/0"
+  REDIS_CACHE_URL: "redis://CACHE_HOST:6379/0"
+  JWT_SECRET: "CHANGE_ME_IN_PRODUCTION"
+  GROQ_API_KEY: ""
+  OPENAI_API_KEY: ""
+  ANTHROPIC_API_KEY: ""
+  GOOGLE_AI_API_KEY: ""

@@ -1,0 +1,5 @@
+{
+  "consent": false,
+  "privacy_charter": "This repository respects developer endpoint privacy. Terminal history scans (e.g. .bash_history) are bypassed unless consent is set to true.",
+  "authorized_directories_only": true
+}

@@ -1,0 +1,61 @@
+# Istio VirtualService: Canary traffic splitting + fault injection for chaos testing
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: ai-runtime-governance
+  namespace: universal-ai
+  labels:
+    app: api
+    version: stable
+spec:
+  hosts:
+    - api-service
+    - api.universal-ai.com
+  gateways:
+    - universal-ai-gateway
+    - mesh
+  http:
+    # --- Fault injection route (activated by chaos header) ---
+    - match:
+        - headers:
+            x-chaos-mode:
+              exact: "delay"
+      fault:
+        delay:
+          percentage:
+            value: 100
+          fixedDelay: 2s
+      route:
+        - destination:
+            host: api-service
+            subset: stable
+
+    - match:
+        - headers:
+            x-chaos-mode:
+              exact: "abort"
+      fault:
+        abort:
+          percentage:
+            value: 50
+          httpStatus: 503
+      route:
+        - destination:
+            host: api-service
+            subset: stable
+
+    # --- Normal canary split: 10% to canary, 90% to stable ---
+    - route:
+        - destination:
+            host: api-service
+            subset: stable
+          weight: 90
+        - destination:
+            host: api-service
+            subset: canary
+          weight: 10
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,reset,connect-failure,retriable-4xx"

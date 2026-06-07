@@ -1,0 +1,77 @@
+{
+  "title": "PromptPilot — LLM Provider Routing",
+  "uid": "pp-provider-routing",
+  "tags": ["promptpilot", "llm", "routing"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "LLM Requests/min",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(llm_requests_total[1m]) * 60", "legendFormat": "req/min"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Avg LLM Cost/Request (USD)",
+      "gridPos": {"x": 4, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(llm_cost_usd_sum[5m]) / rate(llm_cost_usd_count[5m])", "legendFormat": "avg cost"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD", "decimals": 5}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "P95 LLM Latency (ms)",
+      "gridPos": {"x": 8, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "histogram_quantile(0.95, rate(llm_latency_ms_bucket[5m]))", "legendFormat": "p95"}],
+      "fieldConfig": {"defaults": {"unit": "ms", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 3000}, {"color": "red", "value": 8000}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "Avg Margin %",
+      "gridPos": {"x": 12, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(llm_margin_pct_sum[5m]) / rate(llm_margin_pct_count[5m])", "legendFormat": "margin"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 50}, {"color": "green", "value": 75}]}}}
+    },
+    {
+      "id": 5, "type": "stat", "title": "Fallback Rate (%)",
+      "gridPos": {"x": 16, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * rate(llm_fallback_total[5m]) / rate(llm_requests_total[5m])", "legendFormat": "fallback %"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 5}, {"color": "red", "value": 15}]}}}
+    },
+    {
+      "id": 6, "type": "stat", "title": "LLM Error Rate (%)",
+      "gridPos": {"x": 20, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * rate(llm_errors_total[5m]) / rate(llm_requests_total[5m])", "legendFormat": "error %"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 2}, {"color": "red", "value": 10}]}}}
+    },
+    {
+      "id": 10, "type": "heatmap", "title": "LLM Provider Latency Heatmap",
+      "gridPos": {"x": 0, "y": 4, "w": 24, "h": 10},
+      "targets": [{"expr": "rate(llm_latency_ms_bucket[5m])", "legendFormat": "{{le}}"}],
+      "options": {"calculate": false, "cellGap": 2, "color": {"exponent": 0.5, "fill": "dark-orange", "mode": "scheme", "scale": "exponential", "scheme": "Oranges", "steps": 128}},
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 20, "type": "timeseries", "title": "Request Share by Provider",
+      "gridPos": {"x": 0, "y": 14, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(llm_requests_total[1m])", "legendFormat": "{{provider}}"}]
+    },
+    {
+      "id": 21, "type": "timeseries", "title": "Token Cost by Provider (USD/min)",
+      "gridPos": {"x": 12, "y": 14, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(llm_cost_usd_sum[1m])", "legendFormat": "{{provider}} {{model}}"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD"}}
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "Time-to-First-Token P99 (ms)",
+      "gridPos": {"x": 0, "y": 22, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.99, rate(llm_first_token_latency_ms_bucket[5m])) by (provider)", "legendFormat": "p99 TTFT {{provider}}"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "Routing Mode Distribution",
+      "gridPos": {"x": 12, "y": 22, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(llm_routing_decisions_total[1m])", "legendFormat": "{{mode}} → {{provider}}"}]
+    }
+  ]
+}

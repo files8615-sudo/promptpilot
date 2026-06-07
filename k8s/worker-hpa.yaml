@@ -1,0 +1,34 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: prompt-engine-workers-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: prompt-engine-workers
+  minReplicas: 1
+  maxReplicas: 30
+  metrics:
+    - type: External
+      external:
+        metric:
+          name: queue_backlog_per_worker
+          selector:
+            matchLabels:
+              app: prompt-engine
+        target:
+          type: AverageValue
+          averageValue: "50"
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+# Note: This HPA expects a metrics adapter (prometheus-adapter or custom adapter)
+# that exposes the `queue_backlog_per_worker` external metric by scraping
+# the application's `/internal/metrics/queue` endpoint and computing
+# (queue_depth / alive_workers). Configure adapter rules accordingly.

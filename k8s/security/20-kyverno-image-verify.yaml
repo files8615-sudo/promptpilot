@@ -1,0 +1,144 @@
+---
+# Kyverno ClusterPolicy — Image Signing Enforcement
+# Prerequisite: helm install kyverno kyverno/kyverno -n kyverno
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-image-signatures
+  annotations:
+    policies.kyverno.io/title: "Verify Image Signatures"
+    policies.kyverno.io/category: "Supply Chain Security"
+    policies.kyverno.io/severity: "high"
+    policies.kyverno.io/description: >
+      Verifies that all production container images are signed by the
+      CI/CD pipeline using Cosign keyless signing (Sigstore OIDC).
+      Unsigned images are rejected at admission.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: verify-org-images
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["ai-saas"]
+      verifyImages:
+        - imageReferences:
+            - "ghcr.io/your-org/*"
+          attestors:
+            - count: 1
+              entries:
+                - keyless:
+                    subject: "https://github.com/your-org/*"
+                    issuer:  "https://token.actions.githubusercontent.com"
+                    rekor:
+                      url: https://rekor.sigstore.dev
+          attestations:
+            - predicateType: https://cyclonedx.org/bom
+              attestors:
+                - count: 1
+                  entries:
+                    - keyless:
+                        subject: "https://github.com/your-org/*"
+                        issuer:  "https://token.actions.githubusercontent.com"
+      mutateDigest: true     # rewrite :tag → @sha256:digest
+      verifyDigest: true
+      required: true
+---
+# Kyverno Policy: Require specific labels on all pods
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-labels
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: require-team-label
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["ai-saas"]
+      validate:
+        message: "Pods must have 'app', 'version', and 'team' labels"
+        pattern:
+          metadata:
+            labels:
+              app: "?*"
+              version: "?*"
+              team: "?*"
+---
+# Kyverno Policy: Block latest tag
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: block-latest-tag
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: block-latest
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["ai-saas"]
+      validate:
+        message: "Using ':latest' tag is prohibited. Pin to a specific digest."
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ element.image }}"
+                    operator: Equals
+                    value: "*:latest"
+                  - key: "{{ element.image }}"
+                    operator: NotContains
+                    value: "@"
+---
+# Kyverno Policy: Require non-root user
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-run-as-nonroot
+spec:
+  validationFailureAction: Enforce
+  rules:
+    - name: check-containers
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["ai-saas"]
+      validate:
+        message: "runAsNonRoot must be true and runAsUser must be > 0"
+        pattern:
+          spec:
+            =(securityContext):
+              =(runAsNonRoot): "true"
+            containers:
+              - securityContext:
+                  runAsNonRoot: "true"
+                  allowPrivilegeEscalation: "false"
+                  readOnlyRootFilesystem: "true"
+---
+# Kyverno Mutation: Inject SPIFFE annotations
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: inject-spiffe-annotations
+spec:
+  rules:
+    - name: add-spiffe-id-annotation
+      match:
+        any:
+          - resources:
+              kinds: [Pod]
+              namespaces: ["ai-saas"]
+      mutate:
+        patchStrategicMerge:
+          metadata:
+            annotations:
+              spiffe.io/inject: "true"
+              spiffe.io/trust-domain: "ai-saas.prod"

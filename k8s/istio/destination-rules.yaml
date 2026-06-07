@@ -1,0 +1,62 @@
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: api-gateway-dr
+  namespace: ai-runtime
+spec:
+  host: api-gateway.ai-runtime.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+      localityLbSetting:
+        enabled: true
+        distribute:
+        - from: "us-east/*"
+          to:
+            "us-east/*": 80
+            "us-west/*": 20
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: governance-service-dr
+  namespace: ai-runtime
+spec:
+  host: governance-service.ai-runtime.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_CONN
+      localityLbSetting:
+        enabled: true
+    outlierDetection:
+      consecutive5xxErrors: 2
+      interval: 2s
+      baseEjectionTime: 15s
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: llm-worker-dr
+  namespace: ai-runtime
+spec:
+  host: llm-worker.ai-runtime.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+      localityLbSetting:
+        enabled: true
+        distribute:
+        - from: "us-east/*"
+          to:
+            "us-east/*": 100
+    tls:
+      mode: ISTIO_MUTUAL

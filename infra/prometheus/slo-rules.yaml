@@ -1,0 +1,270 @@
+# ────────────────────────────────────────────────────────────────
+# SLI / SLO Definitions + Error Budget Alerts
+# Prometheus alerting rules — ties burn rate to PagerDuty severity
+# ────────────────────────────────────────────────────────────────
+# Deploy:
+#   kubectl apply -f infra/prometheus/slo-rules.yaml
+# ────────────────────────────────────────────────────────────────
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: prompt-intel-slos
+  namespace: monitoring
+  labels:
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+
+    # ────────────────────────────────────────────────────────────
+    # SLO 1 — Prompt Analysis Availability
+    # Target: 99.9% success rate (≤ 0.1% errors) — 43.8 min/month budget
+    # ────────────────────────────────────────────────────────────
+    - name: slo.availability
+      interval: 30s
+      rules:
+        # Base SLI: ratio of successful requests over total
+        - record: sli:prompt_analysis:availability:ratio_rate5m
+          expr: |
+            sum(rate(http_requests_total{outcome="success", route=~"/api/prompt-intel.*"}[5m]))
+            /
+            sum(rate(http_requests_total{route=~"/api/prompt-intel.*"}[5m]))
+
+        # 1-hour burn rate (fast burn — immediate page)
+        - record: slo:error_budget:burn_rate_1h
+          expr: |
+            1 - sli:prompt_analysis:availability:ratio_rate5m
+
+        # ── CRITICAL: burning 14.4× budget in 1h (wiped in 5h) ──
+        - alert: SLOErrorBudgetCritical
+          expr: |
+            (
+              1 - sum(rate(http_requests_total{outcome="success", route=~"/api/prompt-intel.*"}[1h]))
+                / sum(rate(http_requests_total{route=~"/api/prompt-intel.*"}[1h]))
+            ) > (14.4 * 0.001)
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            slo: availability
+            burn_window: 1h
+          annotations:
+            summary: "SLO CRITICAL: Availability error budget burning at 14.4× rate"
+            description: |
+              Error rate {{ $value | humanizePercentage }} over the last 1 hour.
+              At this rate the monthly error budget (43.8 min) will be exhausted in ~5 hours.
+              Immediate escalation required.
+            runbook_url: "https://docs.promptintel.io/runbooks/slo-availability-burn"
+            dashboard_url: "https://grafana.promptintel.io/d/slo-overview"
+
+        # ── WARNING: burning 6× budget in 6h (wiped in 5 days) ──
+        - alert: SLOErrorBudgetWarning
+          expr: |
+            (
+              1 - sum(rate(http_requests_total{outcome="success", route=~"/api/prompt-intel.*"}[6h]))
+                / sum(rate(http_requests_total{route=~"/api/prompt-intel.*"}[6h]))
+            ) > (6 * 0.001)
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+            slo: availability
+            burn_window: 6h
+          annotations:
+            summary: "SLO WARNING: Availability error budget burning at 6× rate"
+            description: |
+              Error rate {{ $value | humanizePercentage }} over the last 6 hours.
+              At this rate the monthly error budget will be exhausted in ~5 days.
+
+    # ────────────────────────────────────────────────────────────
+    # SLO 2 — Prompt Analysis Latency
+    # Target: 99% of requests complete < 800ms; 99.9% < 2000ms
+    # ────────────────────────────────────────────────────────────
+    - name: slo.latency
+      interval: 30s
+      rules:
+        # p99 latency SLI
+        - record: sli:prompt_analysis:latency_p99:rate5m
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(request_duration_seconds_bucket{stage="api.request"}[5m]))
+              by (le)
+            )
+
+        # p999 latency SLI
+        - record: sli:prompt_analysis:latency_p999:rate5m
+          expr: |
+            histogram_quantile(0.999,
+              sum(rate(request_duration_seconds_bucket{stage="api.request"}[5m]))
+              by (le)
+            )
+
+        # ── p99 breaching 800ms SLO ──────────────────────────────
+        - alert: LatencyP99SLOBreach
+          expr: sli:prompt_analysis:latency_p99:rate5m > 0.8
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            slo: latency
+          annotations:
+            summary: "SLO BREACH: p99 latency {{ $value | humanizeDuration }} > 800ms target"
+            description: |
+              p99 latency has exceeded the 800ms SLO for 5 consecutive minutes.
+              Current: {{ $value | humanizeDuration }}
+              SLO target: 800ms (p99)
+            runbook_url: "https://docs.promptintel.io/runbooks/latency-p99"
+
+        # ── p99 breaching 2s hard ceiling ───────────────────────
+        - alert: LatencyP99Critical
+          expr: sli:prompt_analysis:latency_p99:rate5m > 2.0
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            slo: latency
+          annotations:
+            summary: "CRITICAL: p99 latency {{ $value | humanizeDuration }} > 2s hard ceiling"
+            description: |
+              p99 latency is critically elevated.  Users are experiencing severe degradation.
+              Activate the latency runbook immediately.
+            runbook_url: "https://docs.promptintel.io/runbooks/latency-critical"
+
+        # ── LLM call latency (provider-level) ───────────────────
+        - alert: LLMProviderLatencyHigh
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(llm_call_duration_seconds_bucket[5m])) by (provider, model, le)
+            ) > 3.0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "LLM p95 latency high for {{ $labels.provider }}/{{ $labels.model }}"
+            description: |
+              The {{ $labels.provider }} provider is responding slowly (p95={{ $value | humanizeDuration }}).
+              Consider activating the fallback provider.
+
+    # ────────────────────────────────────────────────────────────
+    # SLO 3 — Worker Queue Throughput
+    # Target: ARQ jobs complete within 30s of submission
+    # ────────────────────────────────────────────────────────────
+    - name: slo.worker
+      interval: 30s
+      rules:
+        - alert: WorkerQueueDepthHigh
+          expr: |
+            sum(redis_list_length{key=~"arq:queue.*"}) > 500
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Worker queue depth {{ $value }} > 500 — workers may be overwhelmed"
+            description: |
+              The ARQ queue has {{ $value }} pending jobs.
+              At normal throughput this represents a backlog of {{ $value | humanizeDuration }}.
+              KEDA should be scaling workers — check KEDA operator and worker logs.
+
+        - alert: DLQDepthNonZero
+          expr: prompt_dlq_depth > 0
+          for: 10m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Dead Letter Queue has {{ $value }} unprocessed jobs"
+            description: |
+              Jobs in the DLQ indicate repeated failures. Review worker error logs.
+
+    # ────────────────────────────────────────────────────────────
+    # SLO 4 — Billing Integrity
+    # Any billing failure is a P1 regardless of SLO burn rate
+    # ────────────────────────────────────────────────────────────
+    - name: slo.billing
+      interval: 30s
+      rules:
+        - alert: BillingPipelineFailure
+          expr: increase(pipeline_failures_total{stage=~"billing.*"}[5m]) > 0
+          for: 1m
+          labels:
+            severity: critical
+            team: platform
+            pagerduty_priority: P1
+          annotations:
+            summary: "BILLING FAILURE: {{ $value }} billing errors in last 5 minutes"
+            description: |
+              Billing pipeline failures detected.  Revenue is at risk.
+              Check billing_audit_logs and the billing service logs immediately.
+            runbook_url: "https://docs.promptintel.io/runbooks/billing-failure"
+
+        - alert: BudgetSuppressionSpike
+          expr: rate(budget_suppression_total[5m]) > 10
+          for: 3m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "High rate of budget suppressions ({{ $value }}/s)"
+            description: |
+              Tenants are hitting budget limits at a high rate.
+              This may indicate a pricing misconfiguration or a tenant running
+              an unintended bulk job.
+
+    # ────────────────────────────────────────────────────────────
+    # SLO 5 — Semantic Cache Efficiency
+    # Target: cache hit rate ≥ 40% during steady state
+    # ────────────────────────────────────────────────────────────
+    - name: slo.cache
+      interval: 60s
+      rules:
+        - record: sli:semantic_cache:hit_rate:rate10m
+          expr: |
+            sum(rate(sem_cache_hit_total[10m]))
+            /
+            (sum(rate(sem_cache_hit_total[10m])) + sum(rate(sem_cache_miss_total[10m])))
+
+        - alert: SemanticCacheHitRateLow
+          expr: sli:semantic_cache:hit_rate:rate10m < 0.4
+          for: 30m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Semantic cache hit rate {{ $value | humanizePercentage }} below 40% target"
+            description: |
+              Low cache hit rate increases LLM API costs and latency.
+              Check if the embedding model or cache TTL has changed.
+
+    # ────────────────────────────────────────────────────────────
+    # Infrastructure health alerts (supporting SLOs)
+    # ────────────────────────────────────────────────────────────
+    - name: infra.health
+      rules:
+        - alert: PodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total{namespace="prompt-intel"}[15m]) * 60 * 15 > 3
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Pod {{ $labels.pod }} crash-looping ({{ $value | humanize }} restarts)"
+
+        - alert: PodNotReady
+          expr: kube_pod_status_ready{namespace="prompt-intel", condition="true"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Pod {{ $labels.pod }} not ready for 5 minutes"
+
+        - alert: MetricsScrapeStale
+          expr: time() - metrics_last_scrape_timestamp_seconds > 120
+          for: 2m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Metrics scrape stale — Prometheus may have lost the target"

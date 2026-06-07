@@ -1,0 +1,74 @@
+# ────────────────────────────────────────────────────────────────
+# Gitleaks — Secret Detection Configuration
+# Scans every commit for accidentally committed credentials.
+# Run locally:  gitleaks detect --source . -v
+# ────────────────────────────────────────────────────────────────
+title = "Prompt Intelligence Platform — Secret Detection"
+
+[extend]
+# Extend the default ruleset (includes all built-in patterns for
+# AWS keys, GCP keys, GitHub tokens, JWTs, etc.)
+useDefault = true
+
+# ── Custom rules for platform-specific secrets ──────────────────
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key"
+regex = '''gsk_[a-zA-Z0-9]{52}'''
+tags = ["groq", "api-key"]
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[a-zA-Z0-9\-_]{93}'''
+tags = ["anthropic", "api-key"]
+
+[[rules]]
+id = "supabase-service-role"
+description = "Supabase service role key (JWT with supabase role)"
+regex = '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+'''
+tags = ["supabase", "jwt"]
+
+[[rules]]
+id = "vault-token"
+description = "HashiCorp Vault token"
+regex = '''hvs\.[a-zA-Z0-9]{24,}'''
+tags = ["vault", "token"]
+
+[[rules]]
+id = "hardcoded-db-password"
+description = "Hardcoded database password in connection string"
+regex = '''postgresql://[^:]+:([^@]{8,})@'''
+secretGroup = 1
+tags = ["database", "password"]
+
+# ── Allowed patterns (reduce false positives) ───────────────────
+[allowlist]
+description = "Global allowlist"
+regexes = [
+  # Test fixtures and CI placeholders
+  '''test-secret-key-for-ci''',
+  '''CHANGE_ME_IN_PRODUCTION''',
+  '''CHANGE_ME''',
+  '''your-secret-key-here''',
+  '''example\.com''',
+  # Base64-encoded public keys (not secrets)
+  '''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC''',
+]
+
+paths = [
+  # Ignore lock files, compiled assets, and test fixtures
+  '''.venv''',
+  '''node_modules''',
+  '''*.lock''',
+  '''tests/fixtures''',
+  '''.pytest_cache''',
+  '''*.db''',
+  '''*.db-wal''',
+  '''*.db-shm''',
+]
+
+commits = [
+  # Add known historical commits with false positives here
+  # Example: "abc123def456"
+]

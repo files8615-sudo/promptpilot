@@ -1,8 +1,12 @@
+import logging
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 from .models import PromptAnalysis, UserFeedback, User
 from typing import Optional, List
 from auth import verify_password, get_password_hash
+
+logger = logging.getLogger(__name__)
 
 class DatabaseService:
     def __init__(self, db: AsyncSession):
@@ -16,13 +20,18 @@ class DatabaseService:
 
     # User Authentication Methods
     async def create_user(self, username: str, email: str, password: str) -> User:
-        """Create a new user with hashed password."""
+        """Create a new user with hashed password and raw DEK."""
         hashed_password = get_password_hash(password)
+        
+        from services.tenant_crypto import generate_dek, encrypt_dek
+        raw_key = generate_dek()
+        enc_key = encrypt_dek(raw_key)
 
         user = User(
             username=username,
             email=email,
-            hashed_password=hashed_password
+            hashed_password=hashed_password,
+            encrypted_dek=enc_key
         )
 
         self.db.add(user)
@@ -41,10 +50,19 @@ class DatabaseService:
         return result.scalars().first()
 
     async def authenticate_user(self, username: str, password: str) -> Optional[User]:
-        """Authenticate user with username and password."""
+        """Authenticate user with username and password, with constant time response."""
         user = await self.get_user_by_username(username)
-        if user and verify_password(password, user.hashed_password):
-            return user
+        if user:
+            if verify_password(password, user.hashed_password):
+                return user
+        else:
+            # Dummy hash to prevent timing attacks (user enumeration)
+            # This is a valid bcrypt hash for "dummy" with work factor 12
+            dummy_hash = "$2b$12$LiTbaTUOUrwC5fzckbi8I.SE63ZvkNcR20PUJBJQtfDEFosHbS7UO"
+            try:
+                verify_password(password, dummy_hash)
+            except Exception:
+                pass
         return None
 
     async def get_user_by_id(self, user_id: int) -> Optional[User]:
@@ -61,13 +79,28 @@ class DatabaseService:
         tenant_key: Optional[str] = None,
         org_id: Optional[int] = None,
     ) -> PromptAnalysis:
-        """Save a prompt analysis to the database."""
+        """Save a prompt analysis to the database, encrypting raw_prompt and best_prompt via GEE if user_id is set."""
         resolved_org_id = self._require_org_id(org_id)
+        
+        raw_prompt = request_data.get("raw_prompt", "")
+        best_prompt = result_data.get("best_prompt", "")
+        
+        if user_id:
+            user = await self.get_user_by_id(user_id)
+            if user:
+                from services.tenant_crypto import get_or_create_user_dek, encrypt_payload
+                try:
+                    user_dek = await get_or_create_user_dek(user, self.db)
+                    raw_prompt = encrypt_payload(raw_prompt, user_dek)
+                    best_prompt = encrypt_payload(best_prompt, user_dek)
+                except Exception as exc:
+                    logger.error("Failed to encrypt prompts during save: %s", exc)
+                    
         analysis = PromptAnalysis(
             user_id=user_id,
             org_id=resolved_org_id,
             tenant_key=tenant_key or (f"org:{resolved_org_id}" if resolved_org_id is not None else None),
-            raw_prompt=request_data.get("raw_prompt", ""),
+            raw_prompt=raw_prompt,
             audience=request_data.get("audience", ""),
             output_format=request_data.get("output_format", ""),
             tone=request_data.get("tone", ""),
@@ -98,7 +131,7 @@ class DatabaseService:
             quality_focus=result_data.get("analysis", {}).get("quality_focus", []),
 
             # Generated content
-            best_prompt=result_data.get("best_prompt", ""),
+            best_prompt=best_prompt,
             variants=result_data.get("variants", []),
             scorecards=result_data.get("scorecards", []),
 
@@ -120,16 +153,40 @@ class DatabaseService:
         self.db.add(analysis)
         await self.db.commit()
         await self.db.refresh(analysis)
+
+        if user_id:
+            user = await self.get_user_by_id(user_id)
+            if user:
+                from services.tenant_crypto import get_or_create_user_dek, decrypt_payload
+                try:
+                    user_dek = await get_or_create_user_dek(user, self.db)
+                    set_committed_value(analysis, 'raw_prompt', decrypt_payload(analysis.raw_prompt, user_dek))
+                    set_committed_value(analysis, 'best_prompt', decrypt_payload(analysis.best_prompt, user_dek))
+                except Exception as exc:
+                    logger.error("Failed to decrypt prompts during save return: %s", exc)
+
         return analysis
 
     async def get_prompt_analysis(self, analysis_id: int) -> Optional[PromptAnalysis]:
-        """Retrieve a prompt analysis by ID."""
+        """Retrieve a prompt analysis by ID and decrypt prompt payloads."""
         org_id = self._require_org_id()
         query = select(PromptAnalysis).filter(PromptAnalysis.id == analysis_id)
         if org_id is not None:
             query = query.filter(PromptAnalysis.org_id == org_id)
         result = await self.db.execute(query)
-        return result.scalars().first()
+        analysis = result.scalars().first()
+        if analysis and analysis.user_id:
+            user = await self.get_user_by_id(analysis.user_id)
+            if user:
+                from services.tenant_crypto import get_or_create_user_dek, decrypt_payload
+                try:
+                    user_dek = await get_or_create_user_dek(user, self.db)
+                    set_committed_value(analysis, 'raw_prompt', decrypt_payload(analysis.raw_prompt, user_dek))
+                    set_committed_value(analysis, 'best_prompt', decrypt_payload(analysis.best_prompt, user_dek))
+                except Exception:
+                    set_committed_value(analysis, 'raw_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+                    set_committed_value(analysis, 'best_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+        return analysis
 
     async def get_user_analyses(
         self,
@@ -138,7 +195,7 @@ class DatabaseService:
         tenant_key: Optional[str] = None,
         org_id: Optional[int] = None,
     ) -> List[PromptAnalysis]:
-        """Get analyses for a specific user."""
+        """Get analyses for a specific user and decrypt prompt payloads."""
         resolved_org_id = self._require_org_id(org_id)
         query = select(PromptAnalysis).filter(PromptAnalysis.user_id == user_id)
         if resolved_org_id is not None:
@@ -147,7 +204,21 @@ class DatabaseService:
             query = query.filter(PromptAnalysis.tenant_key == tenant_key)
         query = query.order_by(PromptAnalysis.created_at.desc()).limit(limit)
         result = await self.db.execute(query)
-        return result.scalars().all()
+        analyses = result.scalars().all()
+        if analyses:
+            user = await self.get_user_by_id(user_id)
+            if user:
+                from services.tenant_crypto import get_or_create_user_dek, decrypt_payload
+                try:
+                    user_dek = await get_or_create_user_dek(user, self.db)
+                    for a in analyses:
+                        set_committed_value(a, 'raw_prompt', decrypt_payload(a.raw_prompt, user_dek))
+                        set_committed_value(a, 'best_prompt', decrypt_payload(a.best_prompt, user_dek))
+                except Exception:
+                    for a in analyses:
+                        set_committed_value(a, 'raw_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+                        set_committed_value(a, 'best_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+        return analyses
 
     async def get_recent_analyses(
         self,
@@ -155,7 +226,7 @@ class DatabaseService:
         tenant_key: Optional[str] = None,
         org_id: Optional[int] = None,
     ) -> List[PromptAnalysis]:
-        """Get recent prompt analyses."""
+        """Get recent prompt analyses and decrypt prompt payloads dynamically."""
         resolved_org_id = self._require_org_id(org_id)
         query = select(PromptAnalysis)
         if resolved_org_id is not None:
@@ -164,7 +235,37 @@ class DatabaseService:
             query = query.filter(PromptAnalysis.tenant_key == tenant_key)
         query = query.order_by(PromptAnalysis.created_at.desc()).limit(limit)
         result = await self.db.execute(query)
-        return result.scalars().all()
+        analyses = result.scalars().all()
+        if analyses:
+            user_deks = {}
+            from services.tenant_crypto import get_or_create_user_dek, decrypt_payload
+            from database.models import User
+
+            # Batch fetch all unique users needed for DEK resolution in ONE query
+            # instead of N sequential get_user_by_id() calls (N+1 bug fix).
+            unique_user_ids = {a.user_id for a in analyses if a.user_id is not None}
+            if unique_user_ids:
+                user_batch_result = await self.db.execute(
+                    select(User).where(User.id.in_(unique_user_ids))
+                )
+                users_by_id = {u.id: u for u in user_batch_result.scalars().all()}
+                for uid, user in users_by_id.items():
+                    try:
+                        user_deks[uid] = await get_or_create_user_dek(user, self.db)
+                    except Exception:
+                        user_deks[uid] = None
+
+            for a in analyses:
+                if a.user_id:
+                    dek = user_deks.get(a.user_id)
+                    if dek:
+                        set_committed_value(a, 'raw_prompt', decrypt_payload(a.raw_prompt, dek))
+                        set_committed_value(a, 'best_prompt', decrypt_payload(a.best_prompt, dek))
+                    else:
+                        set_committed_value(a, 'raw_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+                        set_committed_value(a, 'best_prompt', "[ENCRYPTED_PII_UNREADABLE_OR_KEY_SHREDDED]")
+        return analyses
+
 
     # Feedback Methods
     async def save_user_feedback(

@@ -1,0 +1,257 @@
+---
+# ==========================================
+# 1. REDIS CACHE (LRU eviction, no persistence)
+# ==========================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-cache-config
+  namespace: universal-ai
+data:
+  redis.conf: |
+    bind 0.0.0.0
+    port 6379
+    maxmemory 2gb
+    maxmemory-policy allkeys-lru
+    save ""
+    appendonly no
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-cache
+  namespace: universal-ai
+spec:
+  serviceName: redis-cache
+  replicas: 2
+  selector:
+    matchLabels:
+      app: redis-cache
+  template:
+    metadata:
+      labels:
+        app: redis-cache
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+        command: ["/bin/sh", "-c", "redis-server /etc/redis/redis.conf --requirepass $REDIS_PASSWORD"]
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: password
+        resources:
+          requests:
+            cpu: "250m"
+            memory: "1Gi"
+          limits:
+            cpu: "1000m"
+            memory: "3Gi"
+        livenessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        readinessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 3
+        volumeMounts:
+        - name: config
+          mountPath: /etc/redis
+      volumes:
+      - name: config
+        configMap:
+          name: redis-cache-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-cache
+  namespace: universal-ai
+spec:
+  ports:
+  - port: 6379
+  selector:
+    app: redis-cache
+
+---
+# ==========================================
+# 2. REDIS QUEUE (Streams & Lists, Persistence, No Eviction)
+# ==========================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-queue-config
+  namespace: universal-ai
+data:
+  redis.conf: |
+    bind 0.0.0.0
+    port 6379
+    maxmemory 4gb
+    maxmemory-policy noeviction
+    appendonly yes
+    appendfsync everysec
+    auto-aof-rewrite-percentage 100
+    auto-aof-rewrite-min-size 64mb
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-queue
+  namespace: universal-ai
+spec:
+  serviceName: redis-queue
+  replicas: 3
+  selector:
+    matchLabels:
+      app: redis-queue
+  template:
+    metadata:
+      labels:
+        app: redis-queue
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+        command: ["/bin/sh", "-c", "redis-server /etc/redis/redis.conf --requirepass $REDIS_PASSWORD"]
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: password
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "2Gi"
+          limits:
+            cpu: "2000m"
+            memory: "5Gi"
+        livenessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        readinessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 3
+        volumeMounts:
+        - name: data
+          mountPath: /data
+        - name: config
+          mountPath: /etc/redis
+      volumes:
+      - name: config
+        configMap:
+          name: redis-queue-config
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      resources:
+        requests:
+          storage: 100Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-queue
+  namespace: universal-ai
+spec:
+  ports:
+  - port: 6379
+  selector:
+    app: redis-queue
+
+---
+# ==========================================
+# 3. REDIS PUBSUB (Ephemeral, High Client Buffers, No Persistence)
+# ==========================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-pubsub-config
+  namespace: universal-ai
+data:
+  redis.conf: |
+    bind 0.0.0.0
+    port 6379
+    maxmemory 1gb
+    maxmemory-policy noeviction
+    save ""
+    appendonly no
+    client-output-buffer-limit pubsub 256mb 64mb 60
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-pubsub
+  namespace: universal-ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: redis-pubsub
+  template:
+    metadata:
+      labels:
+        app: redis-pubsub
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports:
+        - containerPort: 6379
+        command: ["/bin/sh", "-c", "redis-server /etc/redis/redis.conf --requirepass $REDIS_PASSWORD"]
+        env:
+        - name: REDIS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: redis-credentials
+              key: password
+        resources:
+          requests:
+            cpu: "500m"
+            memory: "512Mi"
+          limits:
+            cpu: "1000m"
+            memory: "2Gi"
+        livenessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 10
+          periodSeconds: 5
+        readinessProbe:
+          exec:
+            command: ["redis-cli", "ping"]
+          initialDelaySeconds: 5
+          periodSeconds: 3
+        volumeMounts:
+        - name: config
+          mountPath: /etc/redis
+      volumes:
+      - name: config
+        configMap:
+          name: redis-pubsub-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-pubsub
+  namespace: universal-ai
+spec:
+  ports:
+  - port: 6379
+  selector:
+    app: redis-pubsub

@@ -1,0 +1,63 @@
+---
+# SECURITY: Restrict Prometheus admin API access.
+# The --web.enable-lifecycle flag exposes /-/reload and /-/quit endpoints.
+# This NetworkPolicy limits port 9090 to only authorized monitoring pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-restrict-admin
+  namespace: universal-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus
+  ingress:
+  # Allow Grafana to scrape metrics on port 9090
+  - from:
+    - podSelector:
+        matchLabels:
+          app: grafana
+    ports:
+    - protocol: TCP
+      port: 9090
+  # Allow prometheus-operator for lifecycle management
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus-operator
+    ports:
+    - protocol: TCP
+      port: 9090
+  # All other access to port 9090 is implicitly blocked
+  policyTypes:
+  - Ingress
+---
+# SECURITY: Scope Prometheus RBAC from ClusterRole to a namespace-scoped Role.
+# A ClusterRole with cluster-wide read access is excessive — if Prometheus is
+# compromised, attackers gain full cluster inventory. Scope to the workload namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-reader
+  namespace: universal-ai
+rules:
+- apiGroups: [""]
+  resources: ["pods", "services", "endpoints", "nodes"]
+  verbs: ["get", "list", "watch"]
+- apiGroups: ["extensions", "networking.k8s.io"]
+  resources: ["ingresses"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-reader
+  namespace: universal-ai
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: prometheus-reader
+subjects:
+- kind: ServiceAccount
+  name: prometheus
+  namespace: universal-ai

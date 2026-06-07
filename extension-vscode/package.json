@@ -1,0 +1,212 @@
+{
+  "name": "promptpilot-vscode",
+  "displayName": "PromptPilot",
+  "description": "Enterprise-grade AI runtime operating console: observe, govern, route, secure, optimize, and audit your AI infrastructure from VS Code.",
+  "version": "2.0.0",
+  "publisher": "promptpilot",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/promptpilot/promptpilot-vscode"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Programming Languages",
+    "Chat"
+  ],
+  "keywords": [
+    "ai",
+    "enterprise",
+    "governance",
+    "observability",
+    "routing",
+    "security",
+    "compliance",
+    "sre",
+    "prompt-optimization"
+  ],
+  "activationEvents": [
+    "onChatParticipant:universal-ai",
+    "onView:universal-ai.analysisPanel",
+    "onCommand:universal-ai.openPanel",
+    "onCommand:universal-ai.optimizeSelection",
+    "onUri"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "universal-ai.openPanel",
+        "title": "Universal AI: Open Analysis Panel",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.optimizeSelection",
+        "title": "Universal AI: Optimize Selection",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.signIn",
+        "title": "Universal AI: Sign In",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.signInWithToken",
+        "title": "Universal AI: Sign In With Token (Legacy)",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.openBilling",
+        "title": "Universal AI: Open Billing",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.signOut",
+        "title": "Universal AI: Sign Out",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.openSettings",
+        "title": "Universal AI: Open Settings",
+        "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.viewSecurityAuditLog",
+        "title": "Universal AI: View Security Audit Log",
+        "category": "Universal AI"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "universal-ai.optimizeSelection",
+        "key": "ctrl+shift+o",
+        "mac": "cmd+shift+o",
+        "when": "editorTextFocus"
+      }
+    ],
+    "viewsContainers": {
+      "sidebar": [
+        {
+          "id": "universal-ai-sidebar",
+          "title": "AI Runtime Console",
+          "icon": "assets/sidebar-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "universal-ai-sidebar": [
+        {
+          "id": "universal-ai.analysisPanel",
+          "name": "Runtime Console",
+          "type": "webview"
+        }
+      ]
+    },
+    "chatParticipants": [
+      {
+        "id": "universal-ai",
+        "name": "universal-ai",
+        "description": "Enterprise AI runtime assistant — observe, govern, route, secure, optimize, and audit AI infrastructure.",
+        "isSticky": true
+      }
+    ],
+    "configuration": {
+      "title": "Universal AI",
+      "properties": {
+        "universal-ai.apiBaseUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8000",
+          "description": "Base URL of the Prompt Intelligence API backend. Change this for remote or staging deployments."
+        },
+        "universal-ai.enableSemanticCache": {
+          "type": "boolean",
+          "default": true,
+          "description": "When enabled, the extension checks the server-side semantic cache before making a new LLM call."
+        },
+        "universal-ai.enableFilePicker": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the workspace file picker in the Analysis Panel for context-aware optimizations."
+        },
+        "universal-ai.pricingModel": {
+          "type": "string",
+          "default": "gpt-4o",
+          "enum": [
+            "gpt-4o-mini",
+            "gpt-4o",
+            "gpt-4-turbo",
+            "claude-haiku",
+            "claude-sonnet",
+            "claude-opus",
+            "gemini-flash",
+            "gemini-pro"
+          ],
+          "enumDescriptions": [
+            "GPT-4o mini ($0.00015/1K tokens)",
+            "GPT-4o ($0.005/1K tokens)",
+            "GPT-4 Turbo ($0.01/1K tokens)",
+            "Claude Haiku 3.5 ($0.0008/1K tokens)",
+            "Claude Sonnet 3.7 ($0.003/1K tokens)",
+            "Claude Opus 4 ($0.015/1K tokens)",
+            "Gemini 2.0 Flash ($0.0001/1K tokens)",
+            "Gemini 1.5 Pro ($0.00125/1K tokens)"
+          ],
+          "description": "Select the AI model you actually use. This makes cost savings accurate to your real spend."
+        },
+        "promptpilot.telemetry.enabled": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Enable anonymous usage telemetry to help improve PromptPilot. No prompts, code, or personal data are ever sent. [View Privacy Policy](https://promptpilot.ai/privacy)"
+        }
+      }
+    },
+    "capabilities": {
+      "untrustedWorkspaces": {
+        "supported": "limited",
+        "description": "This extension requires workspace trust to scan files and send prompts to the backend. In untrusted workspaces, only manual analysis of pre-selected text is allowed."
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build:prod",
+    "build": "webpack --env NODE_ENV=development",
+    "build:prod": "cross-env NODE_ENV=production webpack",
+    "dev": "webpack --env NODE_ENV=development --watch",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext ts",
+    "test": "vitest run --coverage",
+    "test:unit": "vitest run --coverage tests/unit",
+    "test:integration": "vitest run --coverage tests/integration",
+    "test:watch": "vitest",
+    "package": "npm run build:prod && npx @vscode/vsce package --no-dependencies",
+    "publish": "npm run package && npx @vscode/vsce publish --no-dependencies",
+    "integrity": "node scripts/integrity.js",
+    "validate": "npm run typecheck && npm run lint && npm run test && npm run package",
+    "audit:prod": "npm audit --omit=dev --audit-level=high",
+    "supply-chain": "node scripts/supply-chain-check.js"
+  },
+  "dependencies": {
+    "@sentry/node": "10.56.0",
+    "axios": "1.16.1",
+    "zustand": "4.5.6"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "@typescript-eslint/parser": "^7.0.0",
+    "@vitest/coverage-v8": "^3.1.4",
+    "@vitest/ui": "^3.1.4",
+    "@vscode/vsce": "^3.2.0",
+    "@vscode/webview-ui-toolkit": "^1.4.0",
+    "cross-env": "^7.0.3",
+    "eslint": "^8.0.0",
+    "ts-loader": "^9.5.0",
+    "typescript": "^5.3.0",
+    "vitest": "^3.1.4",
+    "webpack": "^5.89.0",
+    "webpack-cli": "^5.1.4"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Prompt Intelligence Shared Type Registry",
+    "version": "1.0.0",
+    "description": "Centralized schema definitions for all Prompt Intelligence subsystems.",
+    "x-compatibility": "STRICT_SEMVER",
+    "x-deprecation-policy": "6_MONTH_WARNING"
+  },
+  "components": {
+    "schemas": {
+      "RoutingRequest": {
+        "type": "object",
+        "required": ["prompt", "tenant_id", "org_id"],
+        "properties": {
+          "prompt": { "type": "string" },
+          "tenant_id": { "type": "string" },
+          "org_id": { "type": "string" },
+          "model_preferences": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "max_cost": { "type": "number" },
+          "latency_budget_ms": { "type": "integer" }
+        }
+      },
+      "RoutingResponse": {
+        "type": "object",
+        "required": ["response_text", "provider_id", "model_id", "usage"],
+        "properties": {
+          "response_text": { "type": "string" },
+          "provider_id": { "type": "string" },
+          "model_id": { "type": "string" },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "tokens_in": { "type": "integer" },
+              "tokens_out": { "type": "integer" },
+              "cost_usd": { "type": "number" }
+            }
+          },
+          "cached": { "type": "boolean" },
+          "latency_ms": { "type": "integer" }
+        }
+      },
+      "PolicyRule": {
+        "type": "object",
+        "required": ["rule_id", "action", "condition"],
+        "properties": {
+          "rule_id": { "type": "string" },
+          "description": { "type": "string" },
+          "action": {
+            "type": "string",
+            "enum": ["allow", "deny", "redact", "escalate"]
+          },
+          "condition": { "type": "string" }
+        }
+      },
+      "TelemetryEvent": {
+        "type": "object",
+        "required": ["event_type", "timestamp", "payload"],
+        "properties": {
+          "event_type": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "org_id": { "type": "string" },
+          "payload": { "type": "object" }
+        }
+      }
+    }
+  }
+}

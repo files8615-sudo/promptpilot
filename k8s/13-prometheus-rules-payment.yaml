@@ -1,0 +1,260 @@
+---
+# PrometheusRules for Payment & Financial Infrastructure
+# Managed as Kubernetes CRD for GitOps compatibility
+#
+# Alert Tiers:
+#   SEV-1 (PagerDuty immediate): double-debit, reconciliation mismatch, DLQ
+#   SEV-2 (PagerDuty ticket): fast burn rate, gateway down, webhook spike
+#   SEV-3 (Slack): slow burn rate, retry queue depth, stale pending
+
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: payment-infrastructure-rules
+  namespace: universal-ai
+  labels:
+    app: prometheus
+    release: prometheus
+spec:
+  groups:
+
+    # ── Financial Safety Alerts ─────────────────────────────────────────────
+    - name: financial.safety
+      interval: 30s
+      rules:
+
+        # CRITICAL: Any double-debit detection = SEV-1 immediate page
+        - alert: WalletDoubleDebitDetected
+          expr: increase(wallet_double_debit_detected_total[5m]) > 0
+          for: 0m
+          labels:
+            severity: critical
+            team: payments
+            sev: "1"
+          annotations:
+            summary: "CRITICAL: Wallet double-debit incident detected"
+            description: >
+              A debit idempotency key collision was detected, indicating a potential
+              double-debit. Immediate investigation required.
+              Runbook: https://runbooks.internal/payments/double-debit
+            runbook_url: "https://runbooks.internal/payments/double-debit"
+
+        # CRITICAL: Reconciliation mismatch
+        - alert: PaymentReconciliationMismatch
+          expr: payment_reconciliation_mismatches_total > 0
+          for: 1m
+          labels:
+            severity: critical
+            team: payments
+            sev: "1"
+          annotations:
+            summary: "Payment reconciliation mismatch detected"
+            description: >
+              The reconciliation worker has detected amount mismatches between the
+              FinancialLedger and live gateway records.
+              Runbook: https://runbooks.internal/payments/reconciliation-mismatch
+            runbook_url: "https://runbooks.internal/payments/reconciliation-mismatch"
+
+        # CRITICAL: Payment Dead Letter Queue has entries
+        - alert: PaymentDLQNonEmpty
+          expr: payment_dlq_size > 0
+          for: 2m
+          labels:
+            severity: critical
+            team: payments
+            sev: "1"
+          annotations:
+            summary: "Payment Dead Letter Queue has {{ $value }} entries"
+            description: >
+              Payments in the DLQ have exhausted all retry attempts and require
+              manual intervention.
+              Runbook: https://runbooks.internal/payments/dlq
+            runbook_url: "https://runbooks.internal/payments/dlq"
+
+    # ── SLO Error Budget Alerts ─────────────────────────────────────────────
+    - name: slo.error_budget
+      interval: 60s
+      rules:
+
+        # Fast burn: SLO burning at >14.4x rate (1h window)
+        - alert: SLOFastBurn
+          expr: slo_burn_rate_1h > 14.4
+          for: 2m
+          labels:
+            severity: critical
+            team: platform
+            sev: "2"
+          annotations:
+            summary: "SLO {{ $labels.slo }} is fast-burning error budget"
+            description: >
+              The {{ $labels.slo }} SLO is consuming error budget at {{ $value }}x
+              the allowed rate over the last hour. At this rate, the monthly budget
+              will be exhausted in less than 2 hours.
+              Runbook: https://runbooks.internal/slo/fast-burn
+
+        # Slow burn: burning at >6x rate sustained over 6h
+        - alert: SLOSlowBurn
+          expr: slo_burn_rate_6h > 6.0
+          for: 15m
+          labels:
+            severity: warning
+            team: platform
+            sev: "3"
+          annotations:
+            summary: "SLO {{ $labels.slo }} is slow-burning error budget"
+            description: >
+              The {{ $labels.slo }} SLO has sustained burn rate of {{ $value }}x
+              over 6 hours. Error budget will be exhausted this week.
+              Runbook: https://runbooks.internal/slo/slow-burn
+
+        # Budget exhaustion: >90% consumed
+        - alert: SLOBudgetNearlyExhausted
+          expr: slo_error_budget_remaining_pct < 10
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            sev: "3"
+          annotations:
+            summary: "SLO {{ $labels.slo }} has < 10% error budget remaining"
+            description: >
+              Only {{ $value }}% of the monthly error budget for {{ $labels.slo }}
+              remains. Freeze all non-critical deployments.
+
+        # SLO actually breached
+        - alert: SLOBreached
+          expr: slo_breached == 1
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            sev: "2"
+          annotations:
+            summary: "SLO {{ $labels.slo }} is BREACHED"
+            description: >
+              The {{ $labels.slo }} SLO target is not being met.
+              Actual reliability is below the promised target.
+
+    # ── Gateway Health Alerts ───────────────────────────────────────────────
+    - name: payment.gateway
+      interval: 30s
+      rules:
+
+        # Webhook signature failures spike
+        - alert: WebhookSignatureFailureSpike
+          expr: rate(webhook_verify_failure_total[5m]) > 0.1
+          for: 5m
+          labels:
+            severity: warning
+            team: payments
+            sev: "2"
+          annotations:
+            summary: "Webhook signature failures spiking for {{ $labels.provider }}"
+            description: >
+              More than 10% of webhook events from {{ $labels.provider }} are failing
+              signature verification. Potential replay attack or secret rotation issue.
+              Runbook: https://runbooks.internal/payments/webhook-sig-failure
+
+        # Retry queue growing beyond threshold
+        - alert: PaymentRetryQueueDeep
+          expr: payment_retry_queue_depth > 50
+          for: 10m
+          labels:
+            severity: warning
+            team: payments
+            sev: "3"
+          annotations:
+            summary: "Payment retry queue depth: {{ $value }}"
+            description: >
+              The payment retry queue has {{ $value }} pending retries.
+              May indicate a systemic gateway issue.
+
+        # OCC retries elevated (may indicate contention)
+        - alert: WalletOCCRetriesElevated
+          expr: rate(wallet_debit_occ_retry_total[5m]) > 1
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+            sev: "3"
+          annotations:
+            summary: "Wallet OCC retries elevated: {{ $value }}/s"
+            description: >
+              Optimistic concurrency retries on wallet debits are elevated.
+              May indicate thundering herd or hot wallet for a specific user.
+
+        # Wallet debit success rate drop
+        - alert: WalletDebitSuccessRateDrop
+          expr: |
+            rate(wallet_debit_success_total[5m])
+            / (rate(wallet_debit_success_total[5m]) + rate(wallet_debit_failure_total[5m]))
+            < 0.995
+          for: 5m
+          labels:
+            severity: critical
+            team: payments
+            sev: "2"
+          annotations:
+            summary: "Wallet debit success rate dropped below 99.5%"
+            description: >
+              Wallet debit success rate is {{ $value | humanizePercentage }}.
+              Check for DB connectivity issues or OCC max-retry exhaustion.
+
+    # ── Infrastructure Alerts ───────────────────────────────────────────────
+    - name: infrastructure
+      interval: 60s
+      rules:
+
+        # DB connection pool pressure
+        - alert: DBConnectionPoolPressure
+          expr: pg_stat_activity_count / pg_stat_activity_max_conn > 0.8
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "DB connection pool at {{ $value | humanizePercentage }} capacity"
+
+        # Redis memory pressure
+        - alert: RedisMemoryPressure
+          expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.80
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "Redis memory at {{ $value | humanizePercentage }}"
+            description: "Redis approaching memory limit. Eviction policy may activate."
+
+        # High API error rate
+        - alert: APIErrorRateHigh
+          expr: |
+            sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(http_requests_total[5m])) > 0.01
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+            sev: "2"
+          annotations:
+            summary: "API 5xx error rate: {{ $value | humanizePercentage }}"
+
+        # Pod restart loops
+        - alert: PodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total{namespace="universal-ai"}[15m]) > 0.1
+          for: 5m
+          labels:
+            severity: critical
+            team: platform
+          annotations:
+            summary: "Pod {{ $labels.pod }} crash-looping"
+
+        # Disk pressure on stateful nodes
+        - alert: PersistentVolumeLow
+          expr: kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.15
+          for: 5m
+          labels:
+            severity: warning
+            team: platform
+          annotations:
+            summary: "PVC {{ $labels.persistentvolumeclaim }} has < 15% free space"

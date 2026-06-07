@@ -1,0 +1,41 @@
+name: Supply Chain Security
+on: [push, pull_request]
+
+jobs:
+  secure-build:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Install Syft & Grype
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin
+          curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh | sh -s -- -b /usr/local/bin
+
+      - name: Build Image
+        run: docker build -t my-app:${{ github.sha }} .
+
+      - name: Generate SBOM (Task 7)
+        run: syft my-app:${{ github.sha }} -o cyclonedx-json > sbom.json
+
+      - name: Vulnerability Scan (Task 7)
+        run: grype my-app:${{ github.sha }} --fail-on critical
+
+      - name: Push Image
+        run: |
+          # docker login ...
+          # docker push my-app:${{ github.sha }}
+
+      - name: Sign Image (Task 5)
+        run: cosign sign --yes my-app:${{ github.sha }}
+
+      - name: Attest SBOM (Task 5)
+        run: cosign attest --yes --predicate sbom.json --type cyclonedx my-app:${{ github.sha }}

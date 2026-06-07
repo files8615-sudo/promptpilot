@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - network-policy.yaml
+  - rollouts.yaml
+  - services.yaml
+  - hpa.yaml
+  - pdb.yaml
+  - cronjobs.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: ai-saas

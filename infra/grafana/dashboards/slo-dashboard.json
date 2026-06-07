@@ -1,0 +1,265 @@
+{
+  "__inputs": [
+    { "name": "DS_PROMETHEUS", "label": "Prometheus", "type": "datasource", "pluginId": "prometheus" }
+  ],
+  "title": "Prompt Intelligence — SLO & Reliability Dashboard",
+  "uid": "prompt-intel-slo",
+  "schemaVersion": 39,
+  "tags": ["slo", "reliability", "prompt-intel"],
+  "time": { "from": "now-24h", "to": "now" },
+  "refresh": "30s",
+  "panels": [
+
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Availability SLI (30d)",
+      "description": "SLO target: 99.9% — Monthly budget: 43.8 min",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "100 * sum(rate(http_requests_total{outcome=\"success\", route=~\"/api/prompt-intel.*\"}[30d])) / sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[30d]))",
+        "legendFormat": "Availability %"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 3,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red",    "value": null },
+              { "color": "orange", "value": 99.5 },
+              { "color": "green",  "value": 99.9 }
+            ]
+          },
+          "mappings": []
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "orientation": "auto", "colorMode": "background" }
+    },
+
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Error Budget Remaining",
+      "description": "Monthly budget = 43.8 min. Burns to 0 at 14.4× error rate.",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "100 * (1 - (1 - sum(rate(http_requests_total{outcome=\"success\",route=~\"/api/prompt-intel.*\"}[30d])) / sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[30d]))) / 0.001)",
+        "legendFormat": "Budget %"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red",    "value": null },
+              { "color": "orange", "value": 25 },
+              { "color": "green",  "value": 50 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "p99 Latency (5m)",
+      "description": "SLO: < 800ms",
+      "gridPos": { "x": 12, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "1000 * histogram_quantile(0.99, sum(rate(request_duration_seconds_bucket{stage=\"api.request\"}[5m])) by (le))",
+        "legendFormat": "p99 ms"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 800 },
+              { "color": "red",    "value": 2000 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Error Burn Rate (1h)",
+      "description": "Alert fires at 14.4× (critical) or 6× (warning)",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "(1 - sum(rate(http_requests_total{outcome=\"success\",route=~\"/api/prompt-intel.*\"}[1h])) / sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[1h]))) / 0.001",
+        "legendFormat": "Burn Rate ×"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 6 },
+              { "color": "red",    "value": 14.4 }
+            ]
+          }
+        }
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" }
+    },
+
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Request Rate by Outcome",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[2m])) by (outcome)",
+          "legendFormat": "{{ outcome }}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "reqps", "custom": { "lineWidth": 2, "fillOpacity": 10 } },
+        "overrides": [
+          { "matcher": { "id": "byName", "options": "error" },         "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } }] },
+          { "matcher": { "id": "byName", "options": "success" },       "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "green" } }] },
+          { "matcher": { "id": "byName", "options": "rate_limited" },  "properties": [{ "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }] }
+        ]
+      }
+    },
+
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Latency Percentiles (p50 / p95 / p99)",
+      "description": "SLO reference lines: 800ms (p99 target), 2000ms (hard ceiling)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "1000 * histogram_quantile(0.50, sum(rate(request_duration_seconds_bucket{stage=\"api.request\"}[2m])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "1000 * histogram_quantile(0.95, sum(rate(request_duration_seconds_bucket{stage=\"api.request\"}[2m])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "1000 * histogram_quantile(0.99, sum(rate(request_duration_seconds_bucket{stage=\"api.request\"}[2m])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": { "lineWidth": 2, "fillOpacity": 5 }
+        }
+      },
+      "options": {
+        "tooltip": { "mode": "multi" },
+        "thresholds": {
+          "mode": "line+area",
+          "steps": [
+            { "color": "transparent", "value": null },
+            { "color": "orange", "value": 800 },
+            { "color": "red", "value": 2000 }
+          ]
+        }
+      }
+    },
+
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "LLM Provider Latency p95 by Provider",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 7 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "1000 * histogram_quantile(0.95, sum(rate(llm_call_duration_seconds_bucket[5m])) by (provider, model, le))",
+        "legendFormat": "{{ provider }}/{{ model }}"
+      }],
+      "fieldConfig": { "defaults": { "unit": "ms", "custom": { "lineWidth": 2 } } }
+    },
+
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Semantic Cache Hit Rate",
+      "description": "SLO target: ≥ 40% during steady state",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 7 },
+      "targets": [{
+        "datasource": "${DS_PROMETHEUS}",
+        "expr": "sum(rate(sem_cache_hit_total[5m])) / (sum(rate(sem_cache_hit_total[5m])) + sum(rate(sem_cache_miss_total[5m])))",
+        "legendFormat": "Hit Rate"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0, "max": 1,
+          "custom": { "lineWidth": 2, "fillOpacity": 20 },
+          "thresholds": {
+            "mode": "line+area",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 0.4 }
+            ]
+          }
+        }
+      }
+    },
+
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Error Budget Burn Rate (multi-window)",
+      "description": "1h burn > 14.4× → CRITICAL page | 6h burn > 6× → WARNING",
+      "gridPos": { "x": 0, "y": 19, "w": 24, "h": 7 },
+      "targets": [
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "(1 - sum(rate(http_requests_total{outcome=\"success\",route=~\"/api/prompt-intel.*\"}[1h])) / sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[1h]))) / 0.001",
+          "legendFormat": "1h burn rate"
+        },
+        {
+          "datasource": "${DS_PROMETHEUS}",
+          "expr": "(1 - sum(rate(http_requests_total{outcome=\"success\",route=~\"/api/prompt-intel.*\"}[6h])) / sum(rate(http_requests_total{route=~\"/api/prompt-intel.*\"}[6h]))) / 0.001",
+          "legendFormat": "6h burn rate"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "lineWidth": 2 },
+          "thresholds": {
+            "mode": "line+area",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "orange", "value": 6 },
+              { "color": "red",    "value": 14.4 }
+            ]
+          }
+        }
+      }
+    }
+
+  ]
+}

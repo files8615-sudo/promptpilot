@@ -80,9 +80,26 @@ async def _run_prompt_analysis(
         organization_id = getattr(prompt_request, "organization_id", None)
 
 
-    # ── In-flight dedup ─────────────────────────────────────
+    # ── Privacy: Honour per-user prompt cache opt-in (GDPR Article 7) ──────────
+    if billing_user_id is not None and not prompt_request.bypass_cache:
+        try:
+            from database.models import AsyncSessionLocal, User
+            from sqlalchemy import select as _select
+            async with AsyncSessionLocal() as _priv_db:
+                _u = await _priv_db.execute(_select(User).filter_by(id=billing_user_id))
+                _user_row = _u.scalars().first()
+                if _user_row is not None and not _user_row.prompt_cache_opt_in:
+                    prompt_request.bypass_cache = True
+                    logger.info(
+                        "Cache bypass enforced for billing_user_id=%s (prompt_cache_opt_in=False)",
+                        billing_user_id,
+                    )
+        except Exception as _priv_err:
+            logger.warning("Privacy DB lookup failed, defaulting to cache-enabled: %s", _priv_err)
+
+    # ── In-flight dedup ──────────────────────────────────────────────────
     cache_key: Optional[str] = None
-    if organization_id is not None:
+    if organization_id is not None and not prompt_request.bypass_cache:
         cache_key = PromptCacheService._generate_key(
             prompt_request.raw_prompt,
             target_mode=prompt_request.target_mode,

@@ -1,0 +1,35 @@
+{
+  "title": "Redis HA Roles",
+  "uid": "redis-ha-roles",
+  "tags": ["redis", "ha", "infrastructure"],
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Cache Node Health",
+      "gridPos": { "x": 0, "y": 0, "w": 8, "h": 4 },
+      "targets": [{"expr": "redis_up{role=\"cache\"}"}],
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [ {"color": "red", "value": 0}, {"color": "green", "value": 1} ]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Queue Node Health",
+      "gridPos": { "x": 8, "y": 0, "w": 8, "h": 4 },
+      "targets": [{"expr": "redis_up{role=\"queue\"}"}],
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [ {"color": "red", "value": 0}, {"color": "green", "value": 1} ]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "PubSub Node Health",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 4 },
+      "targets": [{"expr": "redis_up{role=\"pubsub\"}"}],
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [ {"color": "red", "value": 0}, {"color": "green", "value": 1} ]}}}
+    },
+    {
+      "id": 4, "type": "timeseries", "title": "P95 Latency by Role",
+      "gridPos": { "x": 0, "y": 4, "w": 24, "h": 8 },
+      "targets": [
+        {"expr": "histogram_quantile(0.95, rate(redis_latency_ms_bucket{role=\"cache\"}[5m]))", "legendFormat": "Cache P95"},
+        {"expr": "histogram_quantile(0.95, rate(redis_latency_ms_bucket{role=\"queue\"}[5m]))", "legendFormat": "Queue P95"},
+        {"expr": "histogram_quantile(0.95, rate(redis_latency_ms_bucket{role=\"pubsub\"}[5m]))", "legendFormat": "PubSub P95"}
+      ]
+    }
+  ]
+}

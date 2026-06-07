@@ -1,0 +1,65 @@
+# ────────────────────────────────────────────────────────────────
+# Vault Agent Injector Annotations — API Pod Template
+# ────────────────────────────────────────────────────────────────
+# Add these annotations to the `template.metadata.annotations`
+# block in k8s/api-deployment.yaml to enable Vault Agent injection.
+#
+# The Vault Agent sidecar:
+#   1. Authenticates to Vault using the pod's K8s SA token
+#   2. Writes secrets to /vault/secrets/ on an in-memory tmpfs
+#   3. Continuously renews the lease and rewrites the file before expiry
+#   4. Kills the main container if credentials cannot be renewed
+#
+# The application reads VAULT_ADDR + VAULT_ROLE and uses the
+# Kubernetes auth method directly for dynamic DB credentials.
+# ────────────────────────────────────────────────────────────────
+
+# Paste this annotations block into api-deployment.yaml:
+#
+# annotations:
+#   vault.hashicorp.com/agent-inject: "true"
+#   vault.hashicorp.com/role: "prompt-api"
+#   vault.hashicorp.com/agent-inject-secret-config: "secret/data/prompt-intel/production"
+#   vault.hashicorp.com/agent-inject-template-config: |
+#     {{- with secret "secret/data/prompt-intel/production" -}}
+#     export JWT_SECRET="{{ .Data.data.JWT_SECRET }}"
+#     export GROQ_API_KEY="{{ .Data.data.GROQ_API_KEY }}"
+#     export OPENAI_API_KEY="{{ .Data.data.OPENAI_API_KEY }}"
+#     export ANTHROPIC_API_KEY="{{ .Data.data.ANTHROPIC_API_KEY }}"
+#     export GOOGLE_AI_API_KEY="{{ .Data.data.GOOGLE_AI_API_KEY }}"
+#     export SUPABASE_URL="{{ .Data.data.SUPABASE_URL }}"
+#     export SUPABASE_ANON_KEY="{{ .Data.data.SUPABASE_ANON_KEY }}"
+#     export REDIS_QUEUE_URL="{{ .Data.data.REDIS_QUEUE_URL }}"
+#     export REDIS_CACHE_URL="{{ .Data.data.REDIS_CACHE_URL }}"
+#     {{- end }}
+#   vault.hashicorp.com/agent-pre-populate-only: "false"
+#   vault.hashicorp.com/agent-inject-command-config: "kill -HUP $(pidof gunicorn)"
+#   vault.hashicorp.com/tls-skip-verify: "false"
+#   vault.hashicorp.com/ca-cert: "/vault/tls/ca.crt"
+
+# ── Vault Agent ConfigMap — Template for DB credentials ─────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-agent-config
+  namespace: universal-ai
+data:
+  # Template rendered by Vault Agent → /vault/secrets/db-creds
+  # The application reads VAULT_ADDR and fetches DB creds via hvac
+  # (see secure_config.py). This ConfigMap is documentation only.
+  db-template: |
+    {{- with secret "database/creds/api-role" -}}
+    DATABASE_URL=postgresql://{{ .Data.username }}:{{ .Data.password }}@CLOUD_SQL_PRIVATE_IP:5432/prompt_intel?sslmode=verify-full
+    {{- end }}
+  static-template: |
+    {{- with secret "secret/data/prompt-intel/production" -}}
+    JWT_SECRET={{ .Data.data.JWT_SECRET }}
+    GROQ_API_KEY={{ .Data.data.GROQ_API_KEY }}
+    OPENAI_API_KEY={{ .Data.data.OPENAI_API_KEY }}
+    ANTHROPIC_API_KEY={{ .Data.data.ANTHROPIC_API_KEY }}
+    GOOGLE_AI_API_KEY={{ .Data.data.GOOGLE_AI_API_KEY }}
+    SUPABASE_URL={{ .Data.data.SUPABASE_URL }}
+    SUPABASE_ANON_KEY={{ .Data.data.SUPABASE_ANON_KEY }}
+    REDIS_QUEUE_URL={{ .Data.data.REDIS_QUEUE_URL }}
+    REDIS_CACHE_URL={{ .Data.data.REDIS_CACHE_URL }}
+    {{- end }}

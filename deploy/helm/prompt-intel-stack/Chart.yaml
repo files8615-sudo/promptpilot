@@ -1,0 +1,17 @@
+# Prompt Intelligence Helm Chart Placeholder
+# This directory will contain the production-grade Helm chart for deploying
+# the Prompt Intelligence Enterprise Platform to Kubernetes in < 1 hour.
+# 
+# Components:
+# - Router (Deployment)
+# - Auth Broker (StatefulSet)
+# - Redis (StatefulSet)
+# - PostgreSQL (StatefulSet)
+# - Dashboard (Deployment)
+
+apiVersion: v2
+name: prompt-intel-stack
+description: Enterprise Prompt Intelligence Platform
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

@@ -1,0 +1,52 @@
+---
+# Chaos Mesh Experiments for SRE Game Days
+# Validates platform resilience under extreme infrastructure failures
+apiVersion: chaos-mesh.org/v1alpha1
+kind: PodChaos
+metadata:
+  name: redis-outage-simulation
+  namespace: ai-saas
+spec:
+  action: pod-kill
+  mode: all
+  selector:
+    labelSelectors:
+      app: redis
+  duration: "30s"
+  scheduler:
+    cron: "@every 5m"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: pg-failover-latency
+  namespace: ai-saas
+spec:
+  action: delay
+  mode: all
+  selector:
+    labelSelectors:
+      app: postgres
+  delay:
+    latency: "500ms"
+    correlation: "100"
+    jitter: "0ms"
+  duration: "60s"
+---
+apiVersion: chaos-mesh.org/v1alpha1
+kind: NetworkChaos
+metadata:
+  name: multi-region-isolation
+  namespace: ai-saas
+spec:
+  action: partition
+  mode: all
+  selector:
+    labelSelectors:
+      region: us-east-1
+  direction: both
+  target:
+    selector:
+      labelSelectors:
+        region: eu-west-1
+  duration: "120s"

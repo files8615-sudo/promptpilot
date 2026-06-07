@@ -1,0 +1,154 @@
+groups:
+  - name: prompt_intelligence_slo
+    interval: 30s
+    rules:
+      # ── Availability SLO ─────────────────────────────────────────────────────
+      - alert: HighErrorRate
+        expr: |
+          (
+            rate(http_requests_total{status=~"5.."}[5m])
+            /
+            rate(http_requests_total[5m])
+          ) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Error rate exceeds 1% SLO ({{ $value | humanizePercentage }})"
+          description: |
+            The 5-minute error rate is {{ $value | humanizePercentage }}.
+            SLO threshold: 1%. Check pod logs and PgBouncer connection pool.
+          runbook: "https://your-wiki/runbooks/high-error-rate"
+
+      # ── Latency SLO ──────────────────────────────────────────────────────────
+      - alert: P95LatencyBreached
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le, endpoint)
+          ) > 0.9
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "p95 latency > 900ms on {{ $labels.endpoint }}"
+          description: |
+            p95 latency is {{ $value | humanizeDuration }} on endpoint {{ $labels.endpoint }}.
+            SLO: p95 < 900ms for FAST/PRO, < 1500ms for ARCHITECT.
+          runbook: "https://your-wiki/runbooks/high-latency"
+
+      - alert: P99LatencyBreached
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(http_request_duration_seconds_bucket[5m])) by (le, endpoint)
+          ) > 1.5
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "p99 latency > 1.5s on {{ $labels.endpoint }}"
+          description: "Critical latency regression — investigate DB pool and LLM provider timeouts."
+
+      # ── Admission Control ─────────────────────────────────────────────────────
+      - alert: AdmissionRejectionSpike
+        expr: |
+          rate(http_requests_total{status="503"}[2m]) > 50
+        for: 1m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Admission gate rejecting >50 RPS"
+          description: |
+            503 rate: {{ $value | humanize }} RPS. Admission gate is throttling.
+            Consider increasing ADMISSION_RATE_PER_SECOND or scaling up pods.
+
+      # ── Rate Limiting (429) ───────────────────────────────────────────────────
+      - alert: HighRateLimitRate
+        expr: |
+          rate(http_requests_total{status="429"}[5m]) > 100
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Rate limit hit rate exceeds 100 RPS"
+          description: "Clients are being rate-limited. Review per-user quotas."
+
+      # ── Database ──────────────────────────────────────────────────────────────
+      - alert: DatabaseUnhealthy
+        expr: |
+          up{job="pgbouncer"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "PgBouncer is down"
+          description: "PgBouncer is not reachable. All DB-dependent endpoints will fail."
+
+      # ── Redis ─────────────────────────────────────────────────────────────────
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Redis memory usage > 85%"
+          description: "Redis at {{ $value | humanizePercentage }} memory. Risk of eviction. Scale Redis or reduce TTLs."
+
+      - alert: RedisDown
+        expr: |
+          up{job="redis"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Redis is down"
+          description: "Redis is unavailable. Rate limiting fallback to local in-memory (inaccurate at scale)."
+
+      # ── WebSocket ─────────────────────────────────────────────────────────────
+      - alert: WebSocketConnectionSpike
+        expr: |
+          active_websocket_connections > 1000
+        for: 2m
+        labels:
+          severity: info
+          team: platform
+        annotations:
+          summary: "WebSocket connections exceed 1000"
+          description: "{{ $value }} active WS connections. Monitor memory and fd limits."
+
+      # ── Pod Scaling ───────────────────────────────────────────────────────────
+      - alert: HPAAtMaxReplicas
+        expr: |
+          kube_horizontalpodautoscaler_status_current_replicas
+          >= kube_horizontalpodautoscaler_spec_max_replicas
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "HPA {{ $labels.horizontalpodautoscaler }} is at max replicas"
+          description: |
+            The HPA has reached its maximum replica count for 5+ minutes.
+            Consider raising maxReplicas or investigating the traffic source.
+
+      # ── Worker Queues ─────────────────────────────────────────────────────────
+      - alert: WorkerQueueBacklog
+        expr: |
+          redis_list_length{key="arq:queue:heavy"} > 200
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Heavy worker queue backlog > 200 jobs"
+          description: |
+            {{ $value }} jobs in the heavy queue. Workers may be under-scaled.
+            KEDA should be adding replicas — check KEDA ScaledObject status.

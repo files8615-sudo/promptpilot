@@ -1,0 +1,10 @@
+{
+  "requirements_txt": {
+    "hash": "d4f72644c03411f009b210af5b53b4a7826d84d8dffaf169d2fab65ac46b3a46",
+    "description": "Strictly locked python requirements"
+  },
+  "package_json": {
+    "hash": "fdf452902194fcf035cc12ea0f30119938e03f01cbe8aa534953b27904f2407f",
+    "description": "Strictly locked npm package configuration"
+  }
+}

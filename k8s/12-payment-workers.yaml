@@ -1,0 +1,195 @@
+---
+# Payment Workers Deployment
+# Runs: reconciliation_worker + retry_worker + billing_workers
+# Separate from API pods to allow independent scaling
+#
+# Scaling strategy:
+#   - KEDA scales based on Redis Stream "billing:events" consumer lag
+#   - Min replicas: 2 (HA — at least 1 always running)
+#   - Max replicas: 10 (cost ceiling)
+#   - Anti-affinity: spread across nodes to avoid SPOF
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-workers
+  namespace: universal-ai
+  labels:
+    app: payment-workers
+    tier: worker
+    version: "1.0"
+  annotations:
+    kubectl.kubernetes.io/last-applied-configuration: ""
+spec:
+  replicas: 2                        # KEDA will override this
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0              # Zero-downtime during deployments
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: payment-workers
+  template:
+    metadata:
+      labels:
+        app: payment-workers
+        tier: worker
+        version: "1.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: payment-worker-sa
+      terminationGracePeriodSeconds: 120    # Allow in-flight tasks to finish
+      # Spread across availability zones
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: payment-workers
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: payment-workers
+                topologyKey: kubernetes.io/hostname
+      containers:
+        - name: payment-worker
+          image: gcr.io/my-project/ai-saas-api:latest
+          command: ["python", "-m", "workers.arq_worker"]
+          ports:
+            - name: metrics
+              containerPort: 9090
+          env:
+            - name: WORKER_MODE
+              value: "payment"
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: redis-credentials
+                  key: url
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: url
+            - name: RAZORPAY_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: razorpay-credentials
+                  key: key-id
+            - name: RAZORPAY_KEY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: razorpay-credentials
+                  key: key-secret
+            - name: RAZORPAY_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: razorpay-credentials
+                  key: webhook-secret
+            - name: STRIPE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: stripe-credentials
+                  key: secret-key
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: stripe-credentials
+                  key: webhook-secret
+            - name: RECONCILE_LOOKBACK_DAYS
+              value: "3"
+            - name: REGION
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['topology.kubernetes.io/region']
+            - name: SERVICE_NAME
+              value: "payment-worker"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          readinessProbe:
+            exec:
+              command: ["python", "-c", "import workers.arq_worker; print('ok')"]
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import workers.arq_worker; print('ok')"]
+            initialDelaySeconds: 30
+            periodSeconds: 60
+            failureThreshold: 5
+          lifecycle:
+            preStop:
+              exec:
+                # Allow in-flight jobs to complete before pod terminates
+                command: ["/bin/sh", "-c", "sleep 30"]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: ["ALL"]
+      securityContext:
+        fsGroup: 1000
+      restartPolicy: Always
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payment-worker-sa
+  namespace: universal-ai
+  annotations:
+    # GCP Workload Identity for Secret Manager access
+    iam.gke.io/gcp-service-account: "payment-worker@my-project.iam.gserviceaccount.com"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-workers-metrics
+  namespace: universal-ai
+  labels:
+    app: payment-workers
+spec:
+  type: ClusterIP
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: 9090
+  selector:
+    app: payment-workers
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: payment-workers
+  namespace: universal-ai
+  labels:
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app: payment-workers
+  endpoints:
+    - port: metrics
+      interval: 30s
+      path: /metrics

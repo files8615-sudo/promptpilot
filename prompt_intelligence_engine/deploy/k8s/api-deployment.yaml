@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-intelligence-api
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: prompt-intelligence-api
+  template:
+    metadata:
+      labels:
+        app: prompt-intelligence-api
+    spec:
+      containers:
+        - name: api
+          image: prompt-intelligence-engine:latest
+          imagePullPolicy: IfNotPresent
+          command: ["uvicorn"]
+          args: ["prompt_intelligence_engine.app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: redis-url
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: openai-api-key
+                  optional: true
+            - name: ANTHROPIC_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: prompt-intelligence-secrets
+                  key: anthropic-api-key
+                  optional: true
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20

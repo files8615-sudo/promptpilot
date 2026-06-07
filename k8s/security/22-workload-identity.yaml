@@ -1,0 +1,258 @@
+---
+# Workload Identity Federation — GKE + AWS IAM + Azure AD
+# Allows K8s pods to assume cloud provider IAM roles without long-lived keys
+
+# ── GKE Workload Identity — Service Account Annotations ───────────────────
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: api-service
+  namespace: ai-saas
+  labels:
+    app: api-service
+    team: platform
+  annotations:
+    # GKE Workload Identity: K8s SA → GCP Service Account
+    iam.gke.io/gcp-service-account: "ai-saas-api@your-gcp-project.iam.gserviceaccount.com"
+    # AWS EKS IRSA: K8s SA → AWS IAM Role
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/ai-saas-api-role"
+    eks.amazonaws.com/token-expiration: "3600"  # 1h OIDC token
+    # Azure AKS Workload Identity
+    azure.workload.identity/client-id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: payment-worker
+  namespace: ai-saas
+  annotations:
+    iam.gke.io/gcp-service-account: "ai-saas-payment@your-gcp-project.iam.gserviceaccount.com"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/ai-saas-payment-role"
+    eks.amazonaws.com/token-expiration: "3600"
+    azure.workload.identity/client-id: "yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker-service
+  namespace: ai-saas
+  annotations:
+    iam.gke.io/gcp-service-account: "ai-saas-worker@your-gcp-project.iam.gserviceaccount.com"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/ai-saas-worker-role"
+    eks.amazonaws.com/token-expiration: "3600"
+---
+# ── AWS IAM Trust Policy (stored as ConfigMap for documentation) ──────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: aws-iam-trust-policies-reference
+  namespace: ai-saas
+  annotations:
+    purpose: "IAM trust policies to apply in AWS Console / Terraform"
+data:
+  api-service-trust.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Principal": {
+            "Federated": "arn:aws:iam::123456789012:oidc-provider/oidc.eks.ap-south-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE"
+          },
+          "Action": "sts:AssumeRoleWithWebIdentity",
+          "Condition": {
+            "StringEquals": {
+              "oidc.eks.ap-south-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE:sub": "system:serviceaccount:ai-saas:api-service",
+              "oidc.eks.ap-south-1.amazonaws.com/id/EXAMPLED539D4633E53DE1B71EXAMPLE:aud": "sts.amazonaws.com"
+            }
+          }
+        }
+      ]
+    }
+
+  api-service-permissions.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": [
+            "secretsmanager:GetSecretValue",
+            "secretsmanager:DescribeSecret"
+          ],
+          "Resource": "arn:aws:secretsmanager:ap-south-1:123456789012:secret:ai-saas/*"
+        },
+        {
+          "Effect": "Allow",
+          "Action": [
+            "kms:Decrypt",
+            "kms:GenerateDataKey"
+          ],
+          "Resource": "arn:aws:kms:ap-south-1:123456789012:key/*",
+          "Condition": {
+            "StringEquals": {
+              "kms:ViaService": "secretsmanager.ap-south-1.amazonaws.com"
+            }
+          }
+        },
+        {
+          "Effect": "Allow",
+          "Action": [
+            "logs:PutLogEvents",
+            "logs:CreateLogStream"
+          ],
+          "Resource": "arn:aws:logs:ap-south-1:123456789012:log-group:/ai-saas/*"
+        }
+      ]
+    }
+
+  payment-worker-permissions.json: |
+    {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Action": [
+            "secretsmanager:GetSecretValue"
+          ],
+          "Resource": [
+            "arn:aws:secretsmanager:*:123456789012:secret:ai-saas/razorpay*",
+            "arn:aws:secretsmanager:*:123456789012:secret:ai-saas/stripe*"
+          ]
+        }
+      ]
+    }
+---
+# ── Vault AgentInjector — inject secrets as env vars via sidecar ──────────
+# Applied to pods via annotations (agent-inject pattern)
+# vault.hashicorp.com/agent-inject: "true"
+# vault.hashicorp.com/role: "ai-saas-api"
+# vault.hashicorp.com/agent-inject-secret-db: "secret/data/ai-saas/postgres"
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-agent-config
+  namespace: ai-saas
+data:
+  # Vault Kubernetes auth backend config (apply to Vault)
+  vault-k8s-auth-setup.sh: |
+    #!/bin/bash
+    # Run inside Vault pod after Vault is initialized
+
+    # Enable Kubernetes auth
+    vault auth enable kubernetes
+
+    # Configure with cluster's JWKS
+    vault write auth/kubernetes/config \
+      kubernetes_host="https://kubernetes.default.svc.cluster.local:443" \
+      kubernetes_ca_cert=@/var/run/secrets/kubernetes.io/serviceaccount/ca.crt \
+      token_reviewer_jwt="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)"
+
+    # Create policy for api-service
+    vault policy write ai-saas-api - <<EOF
+    path "secret/data/ai-saas/*" {
+      capabilities = ["read"]
+    }
+    path "secret/data/ai-saas/jwt" {
+      capabilities = ["read"]
+    }
+    path "database/creds/ai-saas-readonly" {
+      capabilities = ["read"]
+    }
+    EOF
+
+    # Create policy for payment-worker (least privilege)
+    vault policy write ai-saas-payment - <<EOF
+    path "secret/data/ai-saas/razorpay" {
+      capabilities = ["read"]
+    }
+    path "secret/data/ai-saas/stripe" {
+      capabilities = ["read"]
+    }
+    path "secret/data/ai-saas/webhooks" {
+      capabilities = ["read"]
+    }
+    EOF
+
+    # Bind K8s service accounts to Vault roles
+    vault write auth/kubernetes/role/ai-saas-api \
+      bound_service_account_names="api-service,worker-service" \
+      bound_service_account_namespaces="ai-saas" \
+      policies="ai-saas-api" \
+      ttl="1h" \
+      max_ttl="4h"
+
+    vault write auth/kubernetes/role/ai-saas-payment \
+      bound_service_account_names="payment-worker" \
+      bound_service_account_namespaces="ai-saas" \
+      policies="ai-saas-payment" \
+      ttl="1h" \
+      max_ttl="2h"
+
+    echo "Vault K8s auth configured"
+
+  # Database secrets engine (dynamic short-lived DB creds)
+  vault-db-engine-setup.sh: |
+    #!/bin/bash
+    vault secrets enable database
+
+    vault write database/config/ai-saas-postgres \
+      plugin_name="postgresql-database-plugin" \
+      allowed_roles="ai-saas-readonly,ai-saas-readwrite" \
+      connection_url="postgresql://{{username}}:{{password}}@postgres-service.ai-saas.svc.cluster.local:5432/ai_saas?sslmode=require" \
+      username="vault-admin" \
+      password="${VAULT_DB_ADMIN_PASSWORD}"
+
+    vault write database/roles/ai-saas-readonly \
+      db_name="ai-saas-postgres" \
+      creation_statements="CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE \"readonly\";" \
+      default_ttl="1h" \
+      max_ttl="4h"
+
+    vault write database/roles/ai-saas-readwrite \
+      db_name="ai-saas-postgres" \
+      creation_statements="CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}' IN ROLE \"readwrite\";" \
+      default_ttl="30m" \
+      max_ttl="2h"
+
+    echo "Dynamic DB credentials configured"
+---
+# ── GCP Workload Identity Binding (kubectl apply equivalent) ───────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gcp-workload-identity-setup
+  namespace: ai-saas
+data:
+  setup.sh: |
+    #!/bin/bash
+    PROJECT_ID="your-gcp-project"
+    CLUSTER_NAME="ai-saas-cluster"
+    K8S_NAMESPACE="ai-saas"
+
+    # Create GCP service accounts with minimal permissions
+    for sa in api payment worker; do
+      gcloud iam service-accounts create "ai-saas-${sa}" \
+        --display-name="AI SaaS ${sa} service account" \
+        --project="${PROJECT_ID}" 2>/dev/null || true
+    done
+
+    # Grant Secret Manager access to api service account
+    gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
+      --member="serviceAccount:ai-saas-api@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --role="roles/secretmanager.secretAccessor" \
+      --condition="expression=resource.name.startsWith('projects/${PROJECT_ID}/secrets/ai-saas-'),title=ai-saas-secrets-only"
+
+    # Bind K8s SA → GCP SA (Workload Identity)
+    gcloud iam service-accounts add-iam-policy-binding \
+      "ai-saas-api@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --role="roles/iam.workloadIdentityUser" \
+      --member="serviceAccount:${PROJECT_ID}.svc.id.goog[${K8S_NAMESPACE}/api-service]"
+
+    gcloud iam service-accounts add-iam-policy-binding \
+      "ai-saas-payment@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --role="roles/iam.workloadIdentityUser" \
+      --member="serviceAccount:${PROJECT_ID}.svc.id.goog[${K8S_NAMESPACE}/payment-worker]"
+
+    echo "GCP Workload Identity Federation configured"

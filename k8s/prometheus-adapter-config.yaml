@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-adapter-config
+  namespace: kube-system
+data:
+  config.yaml: |
+    rules:
+      # Expose the queue_backlog_per_worker metric as an external metric
+      - seriesQuery: 'queue_backlog_per_worker'
+        resources:
+          overrides: {}
+        name:
+          external: 'queue_backlog_per_worker'
+        metricsQuery: 'queue_backlog_per_worker'
+
+# Note: prometheus-adapter requires appropriate RBAC and adapter deployment.
+# The above rule maps the Prometheus metric `queue_backlog_per_worker` to an
+# external metric of the same name that can be referenced by HPA.

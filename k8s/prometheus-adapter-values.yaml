@@ -1,0 +1,23 @@
+# Example Helm values for prometheus-adapter (external metrics)
+# Adapt to your cluster and Prometheus service endpoint.
+
+rules:
+  custom:
+    - seriesQuery: 'queue_backlog_per_worker'
+      resources:
+        overrides: {}
+      name:
+        external: 'queue_backlog_per_worker'
+      metricsQuery: 'queue_backlog_per_worker'
+
+# RBAC: prometheus-adapter needs permissions to read external metrics in the k8s API
+rbac:
+  create: true
+
+# Adapter configuration pointing to Prometheus (adjust host/port)
+prometheus:
+  url: http://prometheus-server.prometheus.svc.cluster.local:9090
+  # Optional: proxy config
+
+# Note: Install prometheus-adapter with `helm repo add prometheus-community https://prometheus-community.github.io/helm-charts`
+# Then `helm install prometheus-adapter prometheus-community/prometheus-adapter -f k8s/prometheus-adapter-values.yaml`

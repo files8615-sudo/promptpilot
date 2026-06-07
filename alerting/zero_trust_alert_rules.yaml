@@ -1,0 +1,63 @@
+groups:
+  - name: zero_trust_security_alerts
+    interval: 30s
+    rules:
+      - alert: SPIREWorkloadAPIUnavailable
+        expr: |
+          increase(zero_trust_spire_availability_total{status="unavailable"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "SPIRE workload API unavailable for service JWT validation"
+          description: "Service JWT-SVID validation is failing closed because the SPIRE workload API or pyspiffe client is unavailable."
+          runbook: "runbooks/security/spire-workload-api-unavailable"
+
+      - alert: ServiceJWTForgeryDetected
+        expr: |
+          sum(increase(zero_trust_service_jwt_validation_total{result="deny",reason=~"malformed|spire_validation_failed|malformed_spiffe"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "Forged or invalid service JWT-SVID rejected"
+          description: "Zero-trust middleware rejected a malformed, invalid-signature, expired, or malformed-SPIFFE service token."
+          runbook: "runbooks/security/service-jwt-forgery"
+
+      - alert: ZeroTrustPrivilegeEscalationAttempt
+        expr: |
+          sum(increase(zero_trust_privilege_escalation_attempts_total[5m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "Service identity privilege escalation attempt blocked"
+          description: "A verified or presented service identity did not match the mTLS SPIFFE identity or trusted service allowlist."
+          runbook: "runbooks/security/zero-trust-privilege-escalation"
+
+      - alert: ZeroTrustReplayAttack
+        expr: |
+          sum(increase(zero_trust_replay_attempts_total[5m])) > 0
+        for: 0m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "JWT replay attack blocked"
+          description: "ReplayGuard rejected a previously observed jti."
+          runbook: "runbooks/security/jwt-replay"
+
+      - alert: ZeroTrustSignatureMismatchSpike
+        expr: |
+          sum(increase(zero_trust_signature_mismatch_total[5m])) > 5
+        for: 1m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "Zero-trust HMAC signature mismatch spike"
+          description: "Multiple requests failed HMAC validation in the last five minutes."
+          runbook: "runbooks/security/hmac-signature-mismatch"

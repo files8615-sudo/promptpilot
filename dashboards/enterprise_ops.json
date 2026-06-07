@@ -1,0 +1,30 @@
+{
+  "title": "Enterprise Operations Dashboard",
+  "uid": "enterprise-ops",
+  "tags": ["enterprise", "billing", "rbac"],
+  "refresh": "5m",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Active Enterprise Orgs",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "targets": [{"expr": "enterprise_active_orgs_total"}]
+    },
+    {
+      "id": 2, "type": "stat", "title": "Contracts Expiring (30d)",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "targets": [{"expr": "enterprise_contracts_expiring_30d"}],
+      "fieldConfig": { "defaults": { "thresholds": { "steps": [
+        {"color": "green", "value": 0},
+        {"color": "yellow", "value": 1},
+        {"color": "red", "value": 5}
+      ]}}}
+    },
+    {
+      "id": 3, "type": "timeseries", "title": "Enterprise Revenue/hr",
+      "gridPos": { "x": 0, "y": 4, "w": 24, "h": 8 },
+      "targets": [
+        {"expr": "sum(rate(ai_request_revenue_usd_sum[1h])) by (org_id) * 3600", "legendFormat": "{{org_id}}"}
+      ]
+    }
+  ]
+}

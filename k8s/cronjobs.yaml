@@ -1,0 +1,100 @@
+# Cron Job Configurations
+# Deploy via: kubernetes CronJob or system cron
+
+---
+# Daily Financial Jobs — runs at 00:05 UTC
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: daily-financial-jobs
+  namespace: platform
+spec:
+  schedule: "5 0 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: financial-jobs
+              image: platform/api:latest
+              command: ["python", "-m", "workers.daily_financial_jobs"]
+              envFrom:
+                - secretRef: { name: platform-secrets }
+                - configMapRef: { name: platform-config }
+
+---
+# Cost Aggregation Worker — runs continuously
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cost-aggregation-worker
+  namespace: platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: cost-aggregation-worker }
+  template:
+    metadata:
+      labels: { app: cost-aggregation-worker }
+    spec:
+      containers:
+        - name: worker
+          image: platform/api:latest
+          command: ["python", "-m", "workers.cost_aggregation_worker"]
+          envFrom:
+            - secretRef: { name: platform-secrets }
+            - configMapRef: { name: platform-config }
+          resources:
+            requests: { cpu: "100m", memory: "128Mi" }
+            limits: { cpu: "500m", memory: "512Mi" }
+
+---
+# SLO Snapshot Job — runs every 15 minutes
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: slo-snapshot
+  namespace: platform
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: slo-snapshot
+              image: platform/api:latest
+              command: ["python", "-c",
+                "import asyncio; from services.slo_management.slo_service import SLOManagementService; asyncio.run(main())"]
+              envFrom:
+                - secretRef: { name: platform-secrets }
+
+---
+# Renewal Alert Job — runs daily at 09:00 UTC
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: renewal-alerts
+  namespace: platform
+spec:
+  schedule: "0 9 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: renewals
+              image: platform/api:latest
+              command: ["python", "-c",
+                "import asyncio; from services.enterprise_ops.renewal_worker import run_renewals; asyncio.run(run_renewals())"]
+              envFrom:
+                - secretRef: { name: platform-secrets }

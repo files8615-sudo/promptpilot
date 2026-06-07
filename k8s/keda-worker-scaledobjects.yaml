@@ -1,0 +1,70 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-fast-scaler
+  namespace: default
+  labels:
+    app: prompt-worker-fast
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker-fast
+  minReplicaCount: 4      # Always-on baseline for fast job queue
+  maxReplicaCount: 15     # Cost ceiling for fast workers
+  pollingInterval: 10     # Check queue depth every 10s
+  cooldownPeriod: 60      # Wait 60s before scaling down
+  triggers:
+  - type: redis
+    metadata:
+      address: redis:6379  # Update to cluster address in production
+      listName: arq:queue:fast
+      listLength: "15"     # Trigger scale-up when >15 jobs queued per replica
+    authenticationRef:
+      name: redis-auth     # TriggerAuthentication with Redis password if needed
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-heavy-scaler
+  namespace: default
+  labels:
+    app: prompt-worker-heavy
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker-heavy
+  minReplicaCount: 2
+  maxReplicaCount: 10
+  pollingInterval: 10
+  cooldownPeriod: 120    # Heavy jobs take longer — be conservative about scale-down
+  triggers:
+  - type: redis
+    metadata:
+      address: redis:6379
+      listName: arq:queue:heavy
+      listLength: "10"   # Scale-up when >10 heavy jobs queued
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: prompt-worker-optimization-scaler
+  namespace: default
+  labels:
+    app: prompt-worker-optimization
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: worker-optimization
+  minReplicaCount: 1
+  maxReplicaCount: 5
+  pollingInterval: 15
+  cooldownPeriod: 180    # Optimization jobs are expensive — minimise churn
+  triggers:
+  - type: redis
+    metadata:
+      address: redis:6379
+      listName: arq:queue:optimization
+      listLength: "5"

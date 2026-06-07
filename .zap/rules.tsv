@@ -1,0 +1,54 @@
+# ────────────────────────────────────────────────────────────────
+# OWASP ZAP — Alert Rules Configuration
+# Controls which alerts FAIL the build vs. WARN vs. IGNORE.
+# Format: <rule_id>\t<FAIL|WARN|IGNORE>\t<name>
+# ────────────────────────────────────────────────────────────────
+# FAIL  = build fails (HIGH/CRITICAL issues)
+# WARN  = reported but build passes
+# IGNORE= suppressed (intentional design or false positive)
+
+# ── FAIL: OWASP Top 10 Critical ─────────────────────────────────
+40012	FAIL	Reflected XSS
+40014	FAIL	Persistent XSS
+40016	FAIL	HTTP Response Splitting
+40018	FAIL	SQL Injection
+40019	FAIL	SQL Injection (MySQL)
+40020	FAIL	SQL Injection (Hypersonic SQL)
+40021	FAIL	SQL Injection (Oracle)
+40022	FAIL	SQL Injection (PostgreSQL)
+40024	FAIL	SQL Injection (SQLite)
+40026	FAIL	Cross Site Scripting (DOM Based)
+90011	FAIL	Charset Mismatch
+90020	FAIL	Remote OS Command Injection
+90021	FAIL	XPath Injection
+90023	FAIL	XML External Entity Attack
+90033	FAIL	Loosely Scoped Cookie
+2	FAIL	Private IP Disclosure
+
+# ── FAIL: Authentication / Session ──────────────────────────────
+10202	FAIL	Absence of Anti-CSRF Tokens
+10010	FAIL	Cookie No HttpOnly Flag
+10011	FAIL	Cookie Without Secure Flag
+10017	FAIL	Cross-Domain JavaScript Source File Inclusion
+10029	FAIL	Cookie Poisoning
+10040	FAIL	Secure Pages Include Mixed Content
+10098	FAIL	Cross-Domain Misconfiguration
+
+# ── FAIL: Security Headers ───────────────────────────────────────
+10038	FAIL	Content Security Policy (CSP) Header Not Set
+10036	FAIL	Server Leaks Version Information via "Server" HTTP Response Header Field
+10037	FAIL	Server Leaks Information via "X-Powered-By" HTTP Response Header Field(s)
+10020	FAIL	X-Frame-Options Header Not Set
+10021	FAIL	X-Content-Type-Options Header Missing
+
+# ── WARN: Medium-severity findings ──────────────────────────────
+10015	WARN	Incomplete or No Cache-control Header Set
+10027	WARN	Information Disclosure - Suspicious Comments
+10028	WARN	Open Redirect
+10035	WARN	Strict-Transport-Security Header Not Set
+10054	WARN	Cookie with SameSite Attribute None
+10096	WARN	Timestamp Disclosure
+
+# ── IGNORE: Intentional design or false positives ───────────────
+10109	IGNORE	Modern Web Application (SPA detection)
+10036	IGNORE	Server leaks version (handled by Istio/ALB stripping headers)

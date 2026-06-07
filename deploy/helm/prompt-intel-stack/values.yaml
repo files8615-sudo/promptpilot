@@ -1,0 +1,43 @@
+# Default values for prompt-intel-stack.
+# This is a YAML-formatted file.
+# Declare variables to be passed into your templates.
+
+replicaCount: 3
+
+image:
+  repository: promptintel/router
+  pullPolicy: IfNotPresent
+  tag: "v1.0.0"
+
+# Enterprise Autoscaling
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 50
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80
+
+# Managed Secrets Integration (AWS Secrets Manager / External Secrets Operator)
+externalSecrets:
+  enabled: true
+  secretStoreName: "aws-secrets-manager"
+  secrets:
+    - name: "prompt-intel-api-keys"
+      key: "prod/prompt-intel/api-keys"
+    - name: "prompt-intel-db-credentials"
+      key: "prod/prompt-intel/db-credentials"
+
+# Kubernetes Operators
+operators:
+  prometheus:
+    enabled: true
+  redis:
+    enabled: true
+
+resources:
+  limits:
+    cpu: 2000m
+    memory: 2Gi
+  requests:
+    cpu: 500m
+    memory: 512Mi

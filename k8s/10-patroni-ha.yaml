@@ -1,0 +1,251 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: patroni-config
+  namespace: universal-ai
+data:
+  patroni.yml: |
+    scope: universal-ai
+    namespace: universal-ai
+    name: postgres-0
+    
+    restapi:
+      listen: 0.0.0.0:8008
+      connect_address: postgres-0:8008
+    
+    etcd:
+      hosts: etcd:2379
+    
+    bootstrap:
+      dcs:
+        ttl: 30
+        loop_wait: 10
+        retry_timeout: 10
+        maximum_lag_on_failover: 1048576
+        master_start_timeout: 300
+        synchronous_mode: true
+        synchronous_node_count: 1
+        postgresql:
+          use_pg_rewind: true
+          use_slots: true
+          parameters:
+            max_connections: 400
+            max_prepared_transactions: 0
+            shared_buffers: 2GB
+            effective_cache_size: 8GB
+            work_mem: 16MB
+            maintenance_work_mem: 256MB
+            wal_level: replica
+            max_wal_senders: 10
+            max_replication_slots: 10
+            archive_mode: "on"
+            archive_command: "test ! -f /mnt/wal_archive/%f && cp %p /mnt/wal_archive/%f"
+            archive_timeout: 300
+      users:
+        postgres:
+          password: "${POSTGRES_PASSWORD}"
+          options:
+            - createrole
+            - createdb
+      pg_hba:
+      - "host replication postgres 127.0.0.1/32 md5"
+      - "host replication postgres 10.0.0.0/8 md5"
+      - "host all all 127.0.0.1/32 md5"
+      - "host all all 0.0.0.0/0 md5"
+      
+    postgresql:
+      use_unix_socket: true
+      data_dir: /var/lib/postgresql/data
+      pgpass: /var/lib/postgresql/.pgpass
+      custom_conf: /etc/postgresql/custom.conf
+      bin_dir: /usr/lib/postgresql/15/bin
+      listen: 0.0.0.0:5432
+      connect_address: postgres-0:5432
+      
+      parameters:
+        shared_preload_libraries: pg_stat_statements
+        
+    tags:
+      nofailover: false
+      noloadbalance: false
+      clonefrom: false
+      nosync: false
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-patroni
+  namespace: universal-ai
+spec:
+  serviceName: postgres-patroni
+  replicas: 3
+  selector:
+    matchLabels:
+      app: postgres-patroni
+  template:
+    metadata:
+      labels:
+        app: postgres-patroni
+    spec:
+      serviceAccountName: postgres-patroni
+      containers:
+      - name: postgres
+        image: patroni:latest
+        ports:
+        - containerPort: 5432
+          name: postgresql
+        - containerPort: 8008
+          name: patroni
+        env:
+        - name: PATRONI_POSTGRESQL_DATA_DIR
+          value: /var/lib/postgresql/data
+        - name: PATRONI_SCOPE
+          value: universal-ai
+        - name: PATRONI_POSTGRESQL_PGPASS
+          value: /var/lib/postgresql/.pgpass
+        volumeMounts:
+        - name: postgresql-data
+          mountPath: /var/lib/postgresql/data
+        - name: wal-archive
+          mountPath: /mnt/wal_archive
+        - name: patroni-config
+          mountPath: /etc/patroni
+        resources:
+          requests:
+            cpu: 2000m
+            memory: 4Gi
+          limits:
+            cpu: 4000m
+            memory: 8Gi
+        livenessProbe:
+          httpGet:
+            path: /patroni
+            port: 8008
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          exec:
+            command:
+            - /bin/sh
+            - -c
+            - pg_isready -U postgres
+          initialDelaySeconds: 10
+          periodSeconds: 5
+      volumes:
+      - name: patroni-config
+        configMap:
+          name: patroni-config
+      - name: wal-archive
+        emptyDir: {}
+  volumeClaimTemplates:
+  - metadata:
+      name: postgresql-data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 100Gi
+
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: postgres-patroni
+  namespace: universal-ai
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-patroni
+  namespace: universal-ai
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app: postgres-patroni
+  ports:
+  - port: 5432
+    name: postgresql
+  - port: 8008
+    name: patroni
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-patroni-primary
+  namespace: universal-ai
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres-patroni
+    patroni-role: master
+  ports:
+  - port: 5432
+    name: postgresql
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: etcd
+  namespace: universal-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: etcd
+  template:
+    metadata:
+      labels:
+        app: etcd
+    spec:
+      containers:
+      - name: etcd
+        image: quay.io/coreos/etcd:v3.5.9
+        ports:
+        - containerPort: 2379
+          name: client
+        - containerPort: 2380
+          name: peer
+        env:
+        - name: ETCD_NAME
+          value: etcd0
+        - name: ETCD_LISTEN_CLIENT_URLS
+          value: http://0.0.0.0:2379
+        - name: ETCD_ADVERTISE_CLIENT_URLS
+          value: http://etcd:2379
+        - name: ETCD_LISTEN_PEER_URLS
+          value: http://0.0.0.0:2380
+        - name: ETCD_INITIAL_ADVERTISE_PEER_URLS
+          value: http://etcd:2380
+        - name: ETCD_INITIAL_CLUSTER
+          value: etcd0=http://etcd:2380
+        - name: ETCD_INITIAL_CLUSTER_STATE
+          value: new
+        - name: ETCD_INITIAL_CLUSTER_TOKEN
+          value: etcd-cluster
+        volumeMounts:
+        - name: etcd-data
+          mountPath: /etcd-data
+      volumes:
+      - name: etcd-data
+        emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: etcd
+  namespace: universal-ai
+spec:
+  ports:
+  - port: 2379
+    name: client
+  - port: 2380
+    name: peer
+  selector:
+    app: etcd

@@ -1,0 +1,177 @@
+# ────────────────────────────────────────────────────────────────
+# Istio AuthorizationPolicies — Explicit Allow Rules (Least Privilege)
+# ────────────────────────────────────────────────────────────────
+# After the deny-all baseline, these policies selectively open only
+# the exact paths each workload legitimately needs.
+# The SPIFFE identity (principal) is cryptographically verified by Istio —
+# not based on IP or hostname, which are trivially spoofed.
+# ────────────────────────────────────────────────────────────────
+
+# ── 1. Ingress Gateway → API ─────────────────────────────────────
+# Only the Istio ingress gateway can reach the API pods on port 8000.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-ingress-to-api
+  namespace: universal-ai
+spec:
+  selector:
+    matchLabels:
+      app: prompt-api
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              # SPIFFE URI of the Istio ingress gateway service account
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+      to:
+        - operation:
+            ports: ["8000"]
+
+---
+# ── 2. Prometheus → API + Workers (metrics scrape) ──────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: universal-ai
+spec:
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/monitoring/sa/prometheus-server"
+              - "cluster.local/ns/monitoring/sa/kube-prometheus-prometheus"
+      to:
+        - operation:
+            ports: ["8000", "8001", "15090"]   # app metrics + Envoy stats
+            methods: ["GET"]
+            paths: ["/metrics", "/stats/prometheus"]
+
+---
+# ── 3. Workers → API (internal health-check / callback) ─────────
+# Workers may call /internal/* endpoints on the API for state sync.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-worker-to-api-internal
+  namespace: universal-ai
+spec:
+  selector:
+    matchLabels:
+      app: prompt-api
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/universal-ai/sa/prompt-worker-sa"
+      to:
+        - operation:
+            ports: ["8000"]
+            paths: ["/internal/*", "/health/*"]
+            methods: ["GET", "POST"]
+
+---
+# ── 4. API → Cloud SQL Proxy (port 5432) ────────────────────────
+# The Cloud SQL Auth Proxy sidecar runs as a separate container on
+# port 5432. Only the API and Worker service accounts may reach it.
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-workloads-to-db-proxy
+  namespace: universal-ai
+spec:
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/universal-ai/sa/prompt-api-sa"
+              - "cluster.local/ns/universal-ai/sa/prompt-worker-sa"
+      to:
+        - operation:
+            ports: ["5432"]
+
+---
+# ── 5. Istio Gateway configuration ──────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: universal-ai-gateway
+  namespace: universal-ai
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      tls:
+        mode: SIMPLE
+        credentialName: prompt-api-tls   # Kubernetes TLS secret managed by cert-manager
+      hosts:
+        - "api.promptintel.io"
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      tls:
+        httpsRedirect: true   # Force HTTPS
+      hosts:
+        - "api.promptintel.io"
+
+---
+# ── 6. VirtualService: routing rules ────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: prompt-api-vs
+  namespace: universal-ai
+spec:
+  hosts:
+    - "api.promptintel.io"
+  gateways:
+    - universal-ai-gateway
+  http:
+    # Route all traffic to API service
+    - route:
+        - destination:
+            host: prompt-api
+            port:
+              number: 8000
+      timeout: 90s
+      retries:
+        attempts: 2
+        perTryTimeout: 30s
+        retryOn: "gateway-error,connect-failure,retriable-4xx"
+
+---
+# ── 7. DestinationRule: circuit breaker + mTLS mode ─────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: prompt-api-dr
+  namespace: universal-ai
+spec:
+  host: prompt-api
+  trafficPolicy:
+    # Explicitly require ISTIO_MUTUAL — even if PeerAuthentication is STRICT,
+    # this ensures the client-side also uses the mTLS certificate.
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 5s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 100
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

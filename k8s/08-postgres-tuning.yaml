@@ -1,0 +1,168 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-tuning
+  namespace: universal-ai
+data:
+  postgresql-prod.conf: |
+    # PostgreSQL 15 Production Configuration for Universal AI
+    # Generated: 2025-05-02
+    
+    # ===== CONNECTION SETTINGS =====
+    max_connections = 400
+    superuser_reserved_connections = 10
+    
+    # ===== MEMORY SETTINGS =====
+    shared_buffers = 2GB                    # 25% of system RAM
+    effective_cache_size = 8GB              # 100% of system RAM
+    maintenance_work_mem = 256MB
+    work_mem = 16MB
+    wal_buffers = 16MB
+    random_page_cost = 1.1
+    effective_io_concurrency = 200
+    
+    # ===== CHECKPOINT & WAL SETTINGS =====
+    wal_level = replica
+    max_wal_senders = 10
+    max_replication_slots = 10
+    wal_keep_size = 2GB
+    min_wal_size = 4GB
+    max_wal_size = 16GB
+    checkpoint_timeout = 15min
+    checkpoint_completion_target = 0.9
+    
+    # ===== ARCHIVING (for PITR) =====
+    archive_mode = on
+    archive_command = 'test ! -f /mnt/wal_archive/%f && cp %p /mnt/wal_archive/%f'
+    archive_timeout = 300
+    
+    # ===== LOGGING =====
+    log_directory = 'pg_log'
+    log_filename = 'postgresql-%a.log'
+    log_truncate_on_rotation = on
+    log_rotation_age = 1d
+    log_rotation_size = 100MB
+    log_line_prefix = '%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '
+    log_checkpoints = on
+    log_connections = on
+    log_disconnections = on
+    log_duration = off
+    log_lock_waits = on
+    log_statement = 'ddl'
+    log_min_duration_statement = 1000        # Log queries slower than 1s
+    log_temp_files = 0
+    log_autovacuum_min_duration = 0
+    
+    # ===== QUERY TUNING =====
+    random_page_cost = 1.1
+    cpu_tuple_cost = 0.01
+    cpu_index_tuple_cost = 0.005
+    cpu_operator_cost = 0.0025
+    
+    # ===== AUTOVACUUM =====
+    autovacuum = on
+    autovacuum_max_workers = 4
+    autovacuum_naptime = 30s
+    autovacuum_vacuum_threshold = 50
+    autovacuum_vacuum_scale_factor = 0.1
+    autovacuum_analyze_threshold = 50
+    autovacuum_analyze_scale_factor = 0.05
+    
+    # ===== VACUUM SETTINGS =====
+    vacuum_cost_delay = 5ms
+    vacuum_cost_page_hit = 1
+    vacuum_cost_page_miss = 10
+    vacuum_cost_page_dirty = 20
+    vacuum_cost_limit = 200
+    
+    # ===== PERFORMANCE =====
+    shared_preload_libraries = 'pg_stat_statements, pgvector'
+    
+    # ===== STATISTICS =====
+    track_activities = on
+    track_counts = on
+    track_io_timing = on
+    track_functions = 'all'
+    track_activity_query_size = 1024
+    stats_temp_directory = '/var/run/postgresql/stats_tmp'
+    
+    # ===== PLANNER =====
+    default_statistics_target = 100
+    constraint_exclusion = partition
+    
+    # ===== CLIENT DEFAULTS =====
+    datestyle = 'iso, mdy'
+    timezone = 'UTC'
+    lc_messages = 'en_US.UTF-8'
+    lc_monetary = 'en_US.UTF-8'
+    lc_numeric = 'en_US.UTF-8'
+    lc_time = 'en_US.UTF-8'
+    default_text_search_config = 'pg_catalog.english'
+    
+    # ===== SECURITY =====
+    password_encryption = scram-sha-256
+    ssl = on
+    ssl_cert_file = '/var/lib/postgresql/server.crt'
+    ssl_key_file = '/var/lib/postgresql/server.key'
+    ssl_protocols = 'TLSv1.3,TLSv1.2'
+    ssl_ciphers = 'ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:DHE+CHACHA20:!aNULL'
+    ssl_dh_params_file = '/var/lib/postgresql/dh.pem'
+    
+    # ===== EXTENSION SETTINGS =====
+    pgvector.element_type = 'float32'
+    
+  pg_hba.conf: |
+    # PostgreSQL Client Authentication Configuration
+    
+    # TYPE  DATABASE        USER            ADDRESS                 METHOD
+    
+    # Local connections
+    local   all             all                                     scram-sha-256
+    host    all             all             127.0.0.1/32            scram-sha-256
+    host    all             all             ::1/128                 scram-sha-256
+    
+    # Replication
+    host    replication     postgres        10.0.0.0/8              scram-sha-256
+    host    replication     postgres        172.16.0.0/12           scram-sha-256
+    
+    # Application connections
+    host    universal_ai    app_user        10.0.0.0/8              scram-sha-256
+    host    universal_ai    app_user        172.16.0.0/12           scram-sha-256
+    
+    # Deny everything else
+    host    all             all             0.0.0.0/0               reject
+    host    all             all             ::/0                    reject
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-sql
+  namespace: universal-ai
+data:
+  replication-setup.sql: |
+    -- PostgreSQL Replication Setup Script
+    
+    -- Create replication slot for streaming replication
+    SELECT * FROM pg_create_physical_replication_slot('replica_slot', immediate_checkpoint => true);
+    
+    -- Create standby slot if using multiple replicas
+    SELECT * FROM pg_create_physical_replication_slot('standby_slot_1', immediate_checkpoint => true);
+    
+    -- Monitor replication
+    SELECT * FROM pg_stat_replication;
+    
+    -- Check WAL archiving status
+    SELECT * FROM pg_stat_archiver;
+
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-ssl-certs
+  namespace: universal-ai
+type: Opaque
+data:
+  # Base64-encoded SSL certificates (generate with: openssl)
+  server.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURXRENDQWtBQ0NRQ3c3Sy9nZEU2RnJEQW5CZ3Foa2pPUFFRREJRQXdaMlF4Q3pBSkJnTlZCQkdUQWtWVAp...  # Replace with actual cert
+  server.key: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1JSUVORFFRSEJRQUERVFVERVFREVFRVFERVFRVFRVFRVFRVFRVF...  # Replace with actual key

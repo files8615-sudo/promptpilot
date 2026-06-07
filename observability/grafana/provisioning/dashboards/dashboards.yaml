@@ -1,0 +1,22 @@
+apiVersion: 1
+
+providers:
+  - name: PromptPilot Dashboards
+    orgId: 1
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false
+
+  - name: PromptPilot Overview
+    orgId: 1
+    folder: "PromptPilot — Overview"
+    folderUid: pp-overview
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,156 @@
+{
+  "title": "PromptPilot - Zero Trust Security",
+  "uid": "pp-zero-trust-security",
+  "tags": ["promptpilot", "zero-trust", "spiffe", "security"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Zero Trust Rejections",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"expr": "sum(increase(zero_trust_rejections_total[5m]))", "legendFormat": "rejections"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 1},
+              {"color": "red", "value": 10}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "SPIFFE Failures",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"expr": "sum(increase(zero_trust_spiffe_validation_failures_total[5m]))", "legendFormat": "spiffe failures"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Replay Attempts",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"expr": "sum(increase(zero_trust_replay_attempts_total[5m]))", "legendFormat": "replays"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Signature Mismatches",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "targets": [
+        {"expr": "sum(increase(zero_trust_signature_mismatch_total[5m]))", "legendFormat": "signature mismatches"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Rejections by Reason",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum by (reason, route_kind) (rate(zero_trust_rejections_total[5m]))", "legendFormat": "{{reason}} / {{route_kind}}"}
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Auth Latency p95",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, decision, route_kind) (rate(zero_trust_auth_latency_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{decision}} / {{route_kind}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Service JWT Validation",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "sum by (result, reason) (rate(zero_trust_service_jwt_validation_total[5m]))", "legendFormat": "{{result}} / {{reason}}"}
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "SPIRE Availability",
+      "gridPos": {"x": 12, "y": 12, "w": 6, "h": 8},
+      "targets": [
+        {"expr": "sum by (status) (rate(zero_trust_spire_availability_total[5m]))", "legendFormat": "{{status}}"}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Privilege Escalation Attempts",
+      "gridPos": {"x": 18, "y": 12, "w": 6, "h": 8},
+      "targets": [
+        {"expr": "sum(increase(zero_trust_privilege_escalation_attempts_total[5m]))", "legendFormat": "attempts"}
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "logs",
+      "title": "Auth Denials",
+      "gridPos": {"x": 0, "y": 20, "w": 24, "h": 8},
+      "datasource": {"type": "loki"},
+      "targets": [
+        {"expr": "{service=\"promptpilot-api\"} |= \"auth.deny\" | json", "legendFormat": ""}
+      ]
+    }
+  ]
+}

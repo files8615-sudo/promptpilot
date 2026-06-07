@@ -1,0 +1,40 @@
+# Prompt Intelligence CODEOWNERS
+# These owners will be automatically requested for review when a PR modifies their paths.
+
+# ---------------------------------------------------------
+# GLOBAL FALLBACK
+# ---------------------------------------------------------
+* @prompt-intel/platform-architects
+
+# ---------------------------------------------------------
+# PLATFORM MODULES
+# ---------------------------------------------------------
+
+# Runtime Core (High Risk - Needs strict review)
+/runtime-core/ @prompt-intel/routing-core
+/routing_engine/ @prompt-intel/routing-core
+/control_plane/ @prompt-intel/routing-core
+
+# Governance Core
+/governance-core/ @prompt-intel/governance-team
+/policy_engine/ @prompt-intel/governance-team
+
+# Ops Core
+/ops-core/ @prompt-intel/sre-team
+/ops/ @prompt-intel/sre-team
+/telemetry/ @prompt-intel/sre-team
+
+# Enterprise Core
+/enterprise-core/ @prompt-intel/enterprise-eng
+/billing/ @prompt-intel/enterprise-eng
+
+# Intelligence Core
+/intelligence-core/ @prompt-intel/ml-engineers
+/reports/ @prompt-intel/ml-engineers
+
+# ---------------------------------------------------------
+# INFRASTRUCTURE & DEPLOYMENT
+# ---------------------------------------------------------
+/terraform/ @prompt-intel/sre-team @prompt-intel/platform-architects
+/deploy/ @prompt-intel/sre-team
+/.github/workflows/ @prompt-intel/sre-team

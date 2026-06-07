@@ -1,0 +1,29 @@
+{
+  "profiles": [
+    {
+      "name": "architect_heavy",
+      "payload": {
+        "raw_prompt": "Design a globally distributed, low-latency API mesh for real-time prompt optimization using Redis, Celery, and multi-region failover strategies.",
+        "target_mode": "architect",
+        "enable_optimization": true,
+        "compression_enabled": true
+      }
+    },
+    {
+      "name": "pro_medium",
+      "payload": {
+        "raw_prompt": "Optimize this customer success prompt to handle edge cases in multilingual environments.",
+        "target_mode": "pro",
+        "enable_optimization": true
+      }
+    },
+    {
+      "name": "fast_light",
+      "payload": {
+        "raw_prompt": "Fix this typo in the prompt.",
+        "target_mode": "fast",
+        "enable_optimization": false
+      }
+    }
+  ]
+}

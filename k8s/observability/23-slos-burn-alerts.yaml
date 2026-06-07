@@ -1,0 +1,98 @@
+---
+# Prometheus Service Level Objectives (SLOs) & Multi-Burn-Rate Alerts
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: sre-slo-burn-alerts
+  namespace: observability
+  labels:
+    role: alert-rules
+spec:
+  groups:
+    - name: slo-recordings.rules
+      interval: 1m
+      rules:
+        # ── Availability SLI: 99.99% Target ─────────────────────────────
+        # Valid requests that do not return 5xx errors.
+        - record: slo:availability:requests_total:5m
+          expr: sum(rate(http_requests_total[5m])) by (job)
+        - record: slo:availability:errors_total:5m
+          expr: sum(rate(http_requests_total{status=~"5.."}[5m])) by (job)
+        - record: slo:availability:error_ratio:5m
+          expr: slo:availability:errors_total:5m / slo:availability:requests_total:5m
+
+        # ── Latency SLI: 99% Target (< 250ms) ───────────────────────────
+        - record: slo:latency:requests_total:5m
+          expr: sum(rate(http_request_duration_seconds_count[5m])) by (job)
+        - record: slo:latency:fast_requests_total:5m
+          expr: sum(rate(http_request_duration_seconds_bucket{le="0.25"}[5m])) by (job)
+        - record: slo:latency:error_ratio:5m
+          expr: 1 - (slo:latency:fast_requests_total:5m / slo:latency:requests_total:5m)
+
+    - name: slo-burn-rate-alerts.rules
+      rules:
+        # ── Availability Error Budget Burn Rate Alerts ───────────────────
+        # 99.99% target = 0.01% error budget allowed over 30 days.
+        # Critical page: 2% budget burn in 1 hour (burn rate 14.4x)
+        - alert: AvailabilitySLOBurnRateCritical
+          expr: |
+            slo:availability:error_ratio:5m > (14.4 * 0.0001)
+            and
+            slo:availability:error_ratio:1h > (14.4 * 0.0001)
+          labels:
+            severity: critical
+            team: sre
+          annotations:
+            summary: "High error budget burn (1h) - Availability SLI"
+            description: "Service {{ $labels.job }} is burning availability error budget at > 14.4x normal rate. 2% of monthly budget consumed in 1h."
+            runbook: "https://runbooks.internal/slo-critical"
+
+        # Ticket/Warning: 5% budget burn in 6 hours (burn rate 6x)
+        - alert: AvailabilitySLOBurnRateWarning
+          expr: |
+            slo:availability:error_ratio:30m > (6 * 0.0001)
+            and
+            slo:availability:error_ratio:6h > (6 * 0.0001)
+          labels:
+            severity: warning
+            team: sre
+          annotations:
+            summary: "Elevated error budget burn (6h) - Availability SLI"
+
+        # ── Ledger / Financial Integrity Alerts ──────────────────────────
+        - alert: ReconciliationMismatchDetected
+          expr: sum(ledger_reconciliation_mismatches_total) > 0
+          for: 1m
+          labels:
+            severity: critical
+            team: finance-eng
+          annotations:
+            summary: "Financial Reconciliation Failure"
+            description: "Energy Wallet vs Financial Ledger mismatch detected. Initiate RCA immediately."
+
+        - alert: StuckReservationsAccumulating
+          expr: sum(wallet_stuck_reservations_total) > 50
+          for: 5m
+          labels:
+            severity: high
+            team: billing
+          annotations:
+            summary: "High volume of stuck wallet reservations"
+
+        - alert: QueueDurabilityLag
+          expr: (redis_stream_last_id_timestamp - redis_stream_consumer_last_ack_timestamp) > 300
+          for: 5m
+          labels:
+            severity: high
+            team: sre
+          annotations:
+            summary: "Redis Stream Consumer Lag > 5 minutes. Queue durability risk."
+
+        - alert: ProviderFailoverStorm
+          expr: rate(ai_provider_failovers_total[5m]) > 10
+          for: 2m
+          labels:
+            severity: warning
+            team: sre
+          annotations:
+            summary: "High rate of AI inference provider failovers (e.g., OpenAI -> Anthropic)."

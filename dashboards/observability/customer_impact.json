@@ -1,0 +1,96 @@
+{
+  "title": "PromptPilot — Customer Impact & SLO Burn",
+  "uid": "pp-customer-impact",
+  "tags": ["promptpilot", "slo", "burn-rate", "customer"],
+  "timezone": "browser",
+  "refresh": "1m",
+  "schemaVersion": 38,
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Current Error Rate (%)",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * rate(http_requests_total{status_code=~'5..'}[5m]) / clamp_min(rate(http_requests_total[5m]), 1)", "legendFormat": "error %"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 0.1}, {"color": "red", "value": 1}]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Monthly Error Budget Remaining",
+      "gridPos": {"x": 4, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * (1 - (sum(increase(http_requests_total{status_code=~'5..'}[30d])) / clamp_min(sum(increase(http_requests_total[30d])), 1)) / 0.001)", "legendFormat": "budget %"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 25}, {"color": "green", "value": 50}]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Fast Burn Rate (1h)",
+      "gridPos": {"x": 8, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "(rate(http_requests_total{status_code=~'5..'}[1h]) / clamp_min(rate(http_requests_total[1h]), 1)) / 0.001", "legendFormat": "burn rate"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 6}, {"color": "red", "value": 14.4}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "P99 API Latency (ms)",
+      "gridPos": {"x": 12, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "histogram_quantile(0.99, rate(http_request_latency_ms_bucket[5m]))", "legendFormat": "p99"}],
+      "fieldConfig": {"defaults": {"unit": "ms", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 1000}, {"color": "red", "value": 2000}]}}}
+    },
+    {
+      "id": 5, "type": "stat", "title": "Affected Orgs (5xx last 1h)",
+      "gridPos": {"x": 16, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "count(sum by (org_id) (increase(http_requests_total{status_code=~'5..', org_id!=''}[1h])) > 0)", "legendFormat": "affected orgs"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 1}, {"color": "red", "value": 5}]}}}
+    },
+    {
+      "id": 6, "type": "stat", "title": "LLM Availability (%)",
+      "gridPos": {"x": 20, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * (1 - rate(llm_errors_total[5m]) / clamp_min(rate(llm_requests_total[5m]), 1))", "legendFormat": "availability"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "red", "value": null}, {"color": "yellow", "value": 95}, {"color": "green", "value": 99}]}}}
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Error Budget Burn Rate (Fast 1h vs Slow 6h)",
+      "gridPos": {"x": 0, "y": 4, "w": 24, "h": 8},
+      "targets": [
+        {"expr": "(rate(http_requests_total{status_code=~'5..'}[1h]) / clamp_min(rate(http_requests_total[1h]), 1)) / 0.001", "legendFormat": "1h burn rate"},
+        {"expr": "(rate(http_requests_total{status_code=~'5..'}[6h]) / clamp_min(rate(http_requests_total[6h]), 1)) / 0.001", "legendFormat": "6h burn rate"},
+        {"expr": "14.4 + 0*rate(http_requests_total[1m])", "legendFormat": "🚨 fast-burn threshold (14.4x)"},
+        {"expr": "6 + 0*rate(http_requests_total[1m])",   "legendFormat": "⚠️  slow-burn threshold (6x)"},
+        {"expr": "1 + 0*rate(http_requests_total[1m])",   "legendFormat": "✅ sustainable (1x)"}
+      ],
+      "fieldConfig": {"defaults": {"custom": {"lineWidth": 2}}}
+    },
+    {
+      "id": 20, "type": "timeseries", "title": "Request Latency SLO Compliance (SLO: P99 < 2s)",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(http_request_latency_ms_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(http_request_latency_ms_bucket[5m]))", "legendFormat": "p95"},
+        {"expr": "histogram_quantile(0.99, rate(http_request_latency_ms_bucket[5m]))", "legendFormat": "p99"},
+        {"expr": "2000 + 0*rate(http_requests_total[1m])", "legendFormat": "SLO limit (2000ms)"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 21, "type": "timeseries", "title": "Top 10 Orgs by Error Count (1h)",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "targets": [{"expr": "topk(10, sum by (org_id) (increase(http_requests_total{status_code=~'5..', org_id!=''}[1h])))", "legendFormat": "{{org_id}}"}]
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "Wallet Errors Impacting Users",
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(billing_events_total{event_type='wallet_insufficient_balance'}[5m])", "legendFormat": "insufficient balance"},
+        {"expr": "rate(billing_events_total{event_type='payment_failed'}[5m])", "legendFormat": "payment failed"}
+      ]
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "LLM Provider Customer Impact",
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(llm_errors_total[5m]) by (provider)", "legendFormat": "errors {{provider}}"},
+        {"expr": "rate(llm_fallback_total[5m])", "legendFormat": "fallbacks"}
+      ]
+    },
+    {
+      "id": 40, "type": "logs", "title": "Recent 5xx Errors (Loki)",
+      "gridPos": {"x": 0, "y": 28, "w": 24, "h": 10},
+      "datasource": {"type": "loki"},
+      "targets": [{"expr": "{service=\"promptpilot-api\"} | json | status_code >= 500", "legendFormat": ""}]
+    }
+  ]
+}

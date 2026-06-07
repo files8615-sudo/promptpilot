@@ -1,0 +1,273 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_performance:
+        description: "Run the optional k6 baseline job."
+        required: false
+        type: boolean
+        default: false
+      performance_base_url:
+        description: "Base URL for the target service, for example https://staging.example.com."
+        required: false
+        type: string
+        default: ""
+      performance_baseline_path:
+        description: "Optional baseline k6 summary JSON to compare against."
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend deps
+        run: pip install -r requirements.txt pytest
+      - name: Run migrations
+        env:
+          SECRET_KEY: test-secret-key-for-ci-min-32-characters
+          DATABASE_URL: sqlite:///./test_prompt_intelligence.db
+        run: alembic upgrade head
+      - name: Run backend tests
+        env:
+          SECRET_KEY: test-secret-key-for-ci-min-32-characters
+          DATABASE_URL: sqlite:///./test_prompt_intelligence.db
+        run: pytest tests -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install frontend deps
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        env:
+          VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: npm run build
+
+  e2e-integration:
+    name: E2E Integration (mock backend + Playwright)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    env:
+      TEST_MODE: "true"
+      SECRET_KEY: test-secret-key-for-ci-min-32-characters
+      DATABASE_URL: sqlite:///./test_prompt_intelligence.db
+      E2E_AUTH_TOKEN: dummy
+      VITE_API_BASE_URL: http://localhost:5000
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install backend deps
+        run: pip install -r requirements.txt flask flask-cors python-dotenv
+      - name: Start Flask mock backend
+        run: |
+          python test_route_fixed.py &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:5000/v2/jobs/analyze \
+              -X POST -H "Content-Type: application/json" \
+              -d '{"raw_prompt":"ping"}' && break
+            sleep 1
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install frontend deps
+        working-directory: frontend
+        run: npm ci
+      - name: Install Playwright browsers
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+      - name: Serve production build
+        working-directory: frontend
+        run: |
+          npx --yes serve -s dist -l 5173 &
+          for i in $(seq 1 20); do curl -s http://localhost:5173 && break; sleep 1; done
+      - name: Run Playwright E2E
+        working-directory: frontend
+        run: npx playwright test tests/e2e/full_user_flow.spec.js
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: frontend/playwright-report/
+          retention-days: 14
+      - name: Upload traces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: frontend/tests/.results/
+          retention-days: 14
+
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install extension deps
+        run: npm ci
+      - name: Lint extension
+        run: npm run lint
+      - name: Test extension
+        run: npm run test
+      - name: Build extension (Chrome)
+        run: npm run build
+
+  vscode-extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension-vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install deps
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Build production VSIX
+        env:
+          NODE_ENV: production
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: npm run build:prod
+      - name: Package VSIX
+        env:
+          NODE_ENV: production
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: npx @vscode/vsce package --no-dependencies
+      - name: Upload VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: promptpilot-vscode-${{ github.sha }}
+          path: extension-vscode/*.vsix
+          retention-days: 14
+
+  performance:
+    runs-on: ubuntu-latest
+    env:
+      PERF_BASE_URL: ${{ inputs.performance_base_url || vars.PERFORMANCE_BASE_URL || '' }}
+      PERF_BASELINE_PATH: ${{ inputs.performance_baseline_path || vars.PERFORMANCE_BASELINE_PATH || '' }}
+      PERF_RUN_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.run_performance }}
+      PERF_SUMMARY_PATH: tests/reports/load/ci_baseline.summary.json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check k6 availability
+        id: k6
+        run: |
+          if command -v k6 > /dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install k6 for explicit run
+        if: env.PERF_RUN_REQUESTED == 'true' && steps.k6.outputs.available != 'true'
+        uses: grafana/setup-k6-action@v1
+      - name: Re-check k6 availability
+        id: k6_after_setup
+        run: |
+          if command -v k6 > /dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Decide performance run
+        id: perf
+        run: |
+          should_run=false
+          if [ "${{ steps.k6_after_setup.outputs.available }}" = "true" ] && [ -n "$PERF_BASE_URL" ]; then
+            should_run=true
+          fi
+          if [ "$PERF_RUN_REQUESTED" = "true" ]; then
+            if [ "${{ steps.k6_after_setup.outputs.available }}" != "true" ]; then
+              echo "k6 is required for an explicit performance run." >&2
+              exit 1
+            fi
+            if [ -z "$PERF_BASE_URL" ]; then
+              echo "performance_base_url or repository variable PERFORMANCE_BASE_URL is required." >&2
+              exit 1
+            fi
+            should_run=true
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+      - name: Run bounded k6 baseline
+        if: steps.perf.outputs.should_run == 'true'
+        env:
+          PHASE: baseline_staged
+          BASE_URL: ${{ env.PERF_BASE_URL }}
+          ENDPOINT: /analyze-prompt
+          P95_MS: "1200"
+          P99_MS: "2500"
+          ERROR_RATE_MAX: "0.01"
+          QUEUE_ACCEPTANCE_MIN: "0.98"
+          START_RATE: "1"
+          PRE_ALLOCATED_VUS: "5"
+          MAX_VUS: "20"
+          STAGES_JSON: '[{"target":1,"duration":"10s"},{"target":1,"duration":"20s"}]'
+        run: |
+          mkdir -p tests/reports/load
+          k6 run tests/load/k6_scenarios.js --summary-export "$PERF_SUMMARY_PATH"
+      - name: Check performance regression
+        if: steps.perf.outputs.should_run == 'true' && env.PERF_BASELINE_PATH != ''
+        run: |
+          python scripts/performance_regression_check.py \
+            --current "$PERF_SUMMARY_PATH" \
+            --baseline "$PERF_BASELINE_PATH" \
+            --max-p95-increase-pct 20 \
+            --max-error-rate 0.01
+      - name: Skip performance regression comparison
+        if: steps.perf.outputs.should_run == 'true' && env.PERF_BASELINE_PATH == ''
+        run: |
+          echo "Skipping regression comparison: set performance_baseline_path or PERFORMANCE_BASELINE_PATH to a k6 summary JSON."
+      - name: Skip performance baseline
+        if: steps.perf.outputs.should_run != 'true'
+        run: |
+          echo "Skipping k6 baseline: k6 and PERF_BASE_URL are required unless run_performance is explicitly enabled."
+      - name: Upload performance artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-baseline
+          path: tests/reports/load/
+          if-no-files-found: ignore

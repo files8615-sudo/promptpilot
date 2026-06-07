@@ -1,0 +1,62 @@
+name: Supply Chain Security
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'extension-vscode/package.json'
+      - 'extension-vscode/package-lock.json'
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    # Weekly scan every Monday at 08:00 UTC
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+jobs:
+  supply-chain-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension-vscode
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: extension-vscode/package-lock.json
+
+      - name: Install (lockfile only — no range resolution)
+        run: npm ci
+
+      - name: Run npm audit (production deps)
+        run: npm run audit:prod
+
+      - name: Run supply-chain integrity check
+        run: npm run supply-chain
+
+      - name: TypeScript type-check
+        run: npm run typecheck
+
+  dependency-review:
+    name: Dependency Review (PRs only)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependency Review
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: always
+          deny-licenses: GPL-2.0, GPL-3.0, AGPL-3.0

@@ -1,0 +1,85 @@
+{
+  "title": "PromptPilot — WebSocket Health",
+  "uid": "pp-websocket-health",
+  "tags": ["promptpilot", "websocket"],
+  "timezone": "browser",
+  "refresh": "15s",
+  "schemaVersion": 38,
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Active Connections",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "ws_active_connections", "legendFormat": "active"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 500}]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Connect Rate/min",
+      "gridPos": {"x": 4, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(ws_connections_total[1m]) * 60", "legendFormat": "conn/min"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Reconnect Rate/min",
+      "gridPos": {"x": 8, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(ws_reconnects_total[1m]) * 60", "legendFormat": "reconnects/min"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 10}, {"color": "red", "value": 50}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "WS Error Rate (%)",
+      "gridPos": {"x": 12, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "100 * rate(ws_errors_total[1m]) / clamp_min(rate(ws_messages_total[1m]), 1)", "legendFormat": "error %"}],
+      "fieldConfig": {"defaults": {"unit": "percent", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 1}, {"color": "red", "value": 5}]}}}
+    },
+    {
+      "id": 5, "type": "stat", "title": "Avg Session Duration (s)",
+      "gridPos": {"x": 16, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "rate(ws_session_duration_seconds_sum[5m]) / rate(ws_session_duration_seconds_count[5m])", "legendFormat": "avg session"}],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 6, "type": "stat", "title": "Messages/s (RX+TX)",
+      "gridPos": {"x": 20, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(rate(ws_messages_total[1m]))", "legendFormat": "msg/s"}],
+      "fieldConfig": {"defaults": {"unit": "short"}}
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Active Connections Over Time",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "ws_active_connections", "legendFormat": "active"},
+        {"expr": "rate(ws_connections_total[1m]) * 60", "legendFormat": "connects/min"},
+        {"expr": "rate(ws_reconnects_total[1m]) * 60", "legendFormat": "reconnects/min"}
+      ]
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "WS Errors by Type",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(ws_errors_total[1m])", "legendFormat": "{{error_type}}"}],
+      "fieldConfig": {"defaults": {"custom": {"lineWidth": 2}}}
+    },
+    {
+      "id": 20, "type": "timeseries", "title": "Message Rate (RX vs TX)",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(ws_messages_total{direction='rx'}[1m])", "legendFormat": "RX msg/s"},
+        {"expr": "rate(ws_messages_total{direction='tx'}[1m])", "legendFormat": "TX msg/s"}
+      ]
+    },
+    {
+      "id": 21, "type": "timeseries", "title": "Message Latency P50/P95/P99",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(websocket_message_latency_ms_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(websocket_message_latency_ms_bucket[5m]))", "legendFormat": "p95"},
+        {"expr": "histogram_quantile(0.99, rate(websocket_message_latency_ms_bucket[5m]))", "legendFormat": "p99"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "ms"}}
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "Reconnect Storm Detection (reconnects/5m by tenant)",
+      "gridPos": {"x": 0, "y": 20, "w": 24, "h": 8},
+      "targets": [{"expr": "topk(10, increase(ws_reconnects_total[5m])) by (tenant_id)", "legendFormat": "{{tenant_id}}"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "red", "value": 20}]}}}
+    }
+  ]
+}

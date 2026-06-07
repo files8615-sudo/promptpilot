@@ -1,0 +1,237 @@
+---
+# Falco Rules — Runtime Threat Detection for AI SaaS Platform
+# Deploy via: helm install falco falcosecurity/falco -f falco-values.yaml
+# These rules go in /etc/falco/rules.d/ai-saas.yaml
+
+# ── Macro definitions ──────────────────────────────────────────────────────
+- macro: ai_saas_containers
+  condition: >
+    container.image.repository in (
+      "ghcr.io/your-org/api-service",
+      "ghcr.io/your-org/worker-service",
+      "ghcr.io/your-org/payment-worker"
+    )
+
+- macro: sensitive_directories
+  condition: >
+    (fd.name startswith /etc/shadow or
+     fd.name startswith /etc/passwd or
+     fd.name startswith /root or
+     fd.name startswith /run/secrets or
+     fd.name startswith /var/run/secrets or
+     fd.name startswith /proc/self/mem or
+     fd.name startswith /sys/kernel)
+
+- macro: shell_binaries
+  condition: >
+    proc.name in (bash, sh, zsh, dash, ksh, fish, tcsh, ash, busybox)
+
+- macro: crypto_mining_binaries
+  condition: >
+    proc.name in (xmrig, minerd, cryptonight, ethminer, claymore, t-rex, gminer)
+
+- macro: network_tool_binaries
+  condition: >
+    proc.name in (nmap, masscan, zmap, nc, netcat, ncat, socat, hping3,
+                  tcpdump, tshark, wireshark, dnscat, ngrok, frpc, frps)
+
+- macro: privilege_escalation_tools
+  condition: >
+    proc.name in (sudo, su, newgrp, sg, gdb, strace, ptrace, nsenter,
+                  runc, runsc, crun, containerd-shim)
+
+# ── Critical: Shell spawned in AI workload container ──────────────────────
+- rule: Shell Spawned in AI SaaS Container
+  desc: A shell was spawned in an AI SaaS production container — potential RCE
+  condition: >
+    spawned_process
+    and ai_saas_containers
+    and shell_binaries
+    and not proc.pname in (python3, gunicorn, uvicorn, celery)
+  output: >
+    CRITICAL Shell spawned in AI container
+    (user=%user.name container=%container.name image=%container.image.repository
+     cmd=%proc.cmdline parent=%proc.pname pid=%proc.pid)
+  priority: CRITICAL
+  tags: [rce, shell, container, ai-saas, soc2]
+
+# ── Critical: Crypto mining process detected ───────────────────────────────
+- rule: Crypto Mining in Container
+  desc: Crypto mining binary detected — indicates compromised container
+  condition: >
+    spawned_process
+    and container
+    and crypto_mining_binaries
+  output: >
+    CRITICAL Crypto miner detected
+    (user=%user.name container=%container.name image=%container.image.repository
+     binary=%proc.name pid=%proc.pid)
+  priority: CRITICAL
+  tags: [cryptomining, container, soc2, incident]
+
+# ── High: Sensitive file read in container ────────────────────────────────
+- rule: Read Sensitive File in AI Container
+  desc: Container reading sensitive system files — potential credential theft
+  condition: >
+    open_read
+    and container
+    and sensitive_directories
+    and not proc.name in (python3, filebeat, fluentd, promtail)
+  output: >
+    HIGH Sensitive file read in container
+    (user=%user.name file=%fd.name container=%container.name
+     image=%container.image.repository proc=%proc.name)
+  priority: HIGH
+  tags: [credentials, file-access, container, soc2]
+
+# ── High: Network scanning tool executed ──────────────────────────────────
+- rule: Network Scanning Tool in Container
+  desc: Network recon tool detected — lateral movement attempt
+  condition: >
+    spawned_process
+    and container
+    and network_tool_binaries
+  output: >
+    HIGH Network tool in container
+    (user=%user.name container=%container.name binary=%proc.name cmd=%proc.cmdline)
+  priority: HIGH
+  tags: [recon, network, container, soc2]
+
+# ── High: Unexpected outbound connection from API container ───────────────
+- rule: Unexpected Outbound Port from API Service
+  desc: API service making connection on unexpected port (not 443/5432/6379)
+  condition: >
+    outbound
+    and container.name contains "api-service"
+    and not fd.rport in (443, 5432, 6379, 8081, 9090, 8080, 53)
+    and not fd.rip in ("127.0.0.1", "::1")
+  output: >
+    HIGH Unexpected outbound from api-service
+    (container=%container.name rip=%fd.rip rport=%fd.rport proc=%proc.name)
+  priority: HIGH
+  tags: [network, exfiltration, api, soc2]
+
+# ── High: Privilege escalation tool executed ──────────────────────────────
+- rule: Privilege Escalation Tool Detected
+  desc: Tool used for privilege escalation executed in container
+  condition: >
+    spawned_process
+    and container
+    and privilege_escalation_tools
+    and not container.image.repository contains "spire"
+  output: >
+    HIGH Privilege escalation tool in container
+    (user=%user.name container=%container.name binary=%proc.name
+     image=%container.image.repository)
+  priority: HIGH
+  tags: [privilege-escalation, container, soc2]
+
+# ── High: Container running as root ───────────────────────────────────────
+- rule: Container Running as Root
+  desc: Container process running as UID 0 — policy violation
+  condition: >
+    spawned_process
+    and container
+    and user.uid = 0
+    and not container.image.repository in (
+      "registry.k8s.io/pause",
+      "ghcr.io/spiffe/spire-agent"
+    )
+  output: >
+    HIGH Process running as root in container
+    (user=%user.name uid=%user.uid container=%container.name
+     image=%container.image.repository proc=%proc.name)
+  priority: HIGH
+  tags: [root, container, soc2, policy]
+
+# ── Medium: Write to /etc in container ────────────────────────────────────
+- rule: Write to /etc in Container
+  desc: Filesystem write to /etc directory in container
+  condition: >
+    open_write
+    and container
+    and fd.name startswith /etc
+    and not proc.name in (bash, sh)  # allow init scripts
+    and not container.image.repository contains "init"
+  output: >
+    MEDIUM Write to /etc in container
+    (user=%user.name file=%fd.name container=%container.name proc=%proc.name)
+  priority: WARNING
+  tags: [filesystem, container, soc2]
+
+# ── Medium: kubectl exec / attach detected ────────────────────────────────
+- rule: Kubectl Exec into Production Pod
+  desc: kubectl exec was used on a production pod — requires audit review
+  condition: >
+    ka.verb in (create)
+    and ka.target.resource = "pods/exec"
+    and ka.target.namespace in ("ai-saas")
+  output: >
+    MEDIUM kubectl exec into production pod
+    (user=%ka.user.name pod=%ka.target.name namespace=%ka.target.namespace
+     uri=%ka.uri verb=%ka.verb)
+  priority: WARNING
+  tags: [audit, kubectl, soc2, access]
+  source: k8s_audit
+
+# ── Medium: Service account token mounted into unexpected pod ─────────────
+- rule: Service Account Token Sensitive Mount
+  desc: Pod mounting service account token with sensitive privileges
+  condition: >
+    ka.verb in (create, update)
+    and ka.target.resource = "pods"
+    and ka.target.namespace in ("ai-saas")
+    and ka.req.pod.volumes[*].projected.sources[*].serviceAccountToken.expirationSeconds < 3600
+  output: >
+    MEDIUM Short-lived SA token policy violation
+    (user=%ka.user.name pod=%ka.target.name expiry=%ka.req.pod.volumes[*].projected.sources[*].serviceAccountToken.expirationSeconds)
+  priority: WARNING
+  tags: [sa-token, auth, soc2]
+  source: k8s_audit
+
+# ── High: Secret accessed by unexpected service account ───────────────────
+- rule: Unexpected Secret Access
+  desc: Kubernetes Secret read by unexpected service account
+  condition: >
+    ka.verb in (get, list, watch)
+    and ka.target.resource = "secrets"
+    and ka.target.namespace = "ai-saas"
+    and not ka.user.name in (
+      "system:serviceaccount:ai-saas:api-service",
+      "system:serviceaccount:ai-saas:payment-worker",
+      "system:serviceaccount:vault:vault",
+      "system:serviceaccount:spire:spire-server"
+    )
+    and not ka.user.name startswith "system:node"
+  output: >
+    HIGH Unexpected Secret access
+    (user=%ka.user.name secret=%ka.target.name namespace=%ka.target.namespace)
+  priority: HIGH
+  tags: [secrets, access-control, soc2]
+  source: k8s_audit
+
+# ── Critical: New cluster-admin binding created ───────────────────────────
+- rule: Cluster Admin Binding Created
+  desc: ClusterRoleBinding to cluster-admin created — immediate review required
+  condition: >
+    ka.verb in (create, update, patch)
+    and ka.target.resource in (clusterrolebindings, rolebindings)
+    and ka.req.role.name = "cluster-admin"
+  output: >
+    CRITICAL Cluster-admin binding created
+    (user=%ka.user.name binding=%ka.target.name)
+  priority: CRITICAL
+  tags: [rbac, privilege, soc2, incident]
+  source: k8s_audit
+
+# ── High: Falco config tampered with ──────────────────────────────────────
+- rule: Falco Config Tampered
+  desc: Falco rules or config files modified at runtime
+  condition: >
+    open_write
+    and (fd.name startswith /etc/falco or fd.name startswith /usr/share/falco)
+  output: >
+    CRITICAL Falco config tampered
+    (user=%user.name file=%fd.name proc=%proc.name pid=%proc.pid)
+  priority: CRITICAL
+  tags: [tamper, falco, soc2, incident]

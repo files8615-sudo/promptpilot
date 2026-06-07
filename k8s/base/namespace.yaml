@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ai-saas
+  labels:
+    name: ai-saas
+    istio-injection: enabled
+    pod-security.kubernetes.io/enforce: restricted

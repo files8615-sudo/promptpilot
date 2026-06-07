@@ -1,0 +1,259 @@
+# ────────────────────────────────────────────────────────────────
+# Canary Deployment — Istio Traffic Splitting
+# ────────────────────────────────────────────────────────────────
+# Two Deployments run simultaneously:
+#   prompt-api-stable  → carries the last known-good image
+#   prompt-api-canary  → carries the new image under evaluation
+#
+# The VirtualService shifts traffic between them.
+# The canary pipeline advances: 5% → 25% → 50% → 100%
+# At each step, the rollback controller queries Prometheus.
+# If error_rate > 1% → immediate automatic rollback.
+# ────────────────────────────────────────────────────────────────
+
+# ── Stable Deployment (always running) ──────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-api-stable
+  namespace: universal-ai
+  labels:
+    app: prompt-api
+    track: stable
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: prompt-api
+      track: stable
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: prompt-api
+        track: stable
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "prompt-api"
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: prompt-api-sa
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: prompt-api
+              track: stable
+      containers:
+        - name: api
+          image: gcr.io/PROJECT_ID/api:STABLE_TAG
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: api-config
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits:   { cpu: "1",  memory: 1Gi  }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+
+---
+# ── Canary Deployment (created by the pipeline) ─────────────────
+# Starts at 1 replica (≈ 5% of traffic with 3 stable pods)
+# Pipeline scales it up as canary advances
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-api-canary
+  namespace: universal-ai
+  labels:
+    app: prompt-api
+    track: canary
+  annotations:
+    # Canary metadata for rollback controller
+    canary.prompt-intel/image-tag: "CANARY_TAG"
+    canary.prompt-intel/started-at: ""
+    canary.prompt-intel/stage: "5"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prompt-api
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: prompt-api
+        track: canary
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "prompt-api"
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+    spec:
+      serviceAccountName: prompt-api-sa
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: prompt-api
+              track: canary
+      containers:
+        - name: api
+          image: gcr.io/PROJECT_ID/api:CANARY_TAG
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: api-config
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits:   { cpu: "1",  memory: 1Gi  }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: 8000 }
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /health/live, port: 8000 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+
+---
+# ── Services (one per track so VirtualService can target each) ──
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-api-stable
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-api
+    track: stable
+  ports:
+    - port: 8000
+      targetPort: 8000
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-api-canary
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-api
+    track: canary
+  ports:
+    - port: 8000
+      targetPort: 8000
+
+---
+# ── Unified Service (used by Istio ingress / internal callers) ──
+apiVersion: v1
+kind: Service
+metadata:
+  name: prompt-api
+  namespace: universal-ai
+spec:
+  selector:
+    app: prompt-api    # matches BOTH stable and canary pods
+  ports:
+    - port: 8000
+      targetPort: 8000
+
+---
+# ── VirtualService — Traffic Split (managed by canary pipeline) ─
+# CANARY_WEIGHT and STABLE_WEIGHT are replaced by the pipeline script.
+# Initial state: 5% canary, 95% stable.
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: prompt-api-canary-vs
+  namespace: universal-ai
+  annotations:
+    canary.prompt-intel/canary-weight: "5"
+    canary.prompt-intel/stable-weight: "95"
+spec:
+  hosts:
+    - prompt-api
+    - api.promptintel.io
+  gateways:
+    - prompt-intel-gateway
+    - mesh
+  http:
+    - match:
+        # Opt-in header: developers/QA can force 100% canary
+        - headers:
+            x-canary:
+              exact: "true"
+      route:
+        - destination:
+            host: prompt-api-canary
+            port: { number: 8000 }
+          weight: 100
+    - route:
+        # Normal traffic split
+        - destination:
+            host: prompt-api-stable
+            port: { number: 8000 }
+          weight: 95    # STABLE_WEIGHT
+        - destination:
+            host: prompt-api-canary
+            port: { number: 8000 }
+          weight: 5     # CANARY_WEIGHT
+      timeout: 90s
+      retries:
+        attempts: 2
+        perTryTimeout: 30s
+        retryOn: "gateway-error,connect-failure,retriable-4xx"
+
+---
+# ── DestinationRules for each track ─────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: prompt-api-stable-dr
+  namespace: universal-ai
+spec:
+  host: prompt-api-stable
+  trafficPolicy:
+    tls: { mode: ISTIO_MUTUAL }
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: prompt-api-canary-dr
+  namespace: universal-ai
+spec:
+  host: prompt-api-canary
+  trafficPolicy:
+    tls: { mode: ISTIO_MUTUAL }
+    # Canary gets stricter outlier detection — eject faster
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 60s
+      maxEjectionPercent: 100

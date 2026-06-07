@@ -1,0 +1,248 @@
+---
+# Istio PeerAuthentication — enforce mTLS STRICT mode across all namespaces
+# Prerequisite: Istio installed with istioctl install --set profile=production
+
+# ── Global: STRICT mTLS mesh-wide ─────────────────────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default-strict-mtls
+  namespace: istio-system
+spec:
+  mtls:
+    mode: STRICT
+---
+# ── Per-namespace: ai-saas namespace STRICT ───────────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: strict-mtls
+  namespace: ai-saas
+spec:
+  mtls:
+    mode: STRICT
+---
+# ── AuthorizationPolicy: deny all by default ──────────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: deny-all
+  namespace: ai-saas
+spec: {}   # empty spec = deny all inbound
+---
+# ── AuthorizationPolicy: api-service allowed callers ──────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-api-service
+  namespace: ai-saas
+spec:
+  selector:
+    matchLabels:
+      app: api-service
+  rules:
+    # Allow from ingress gateway only (HTTPS)
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"
+      to:
+        - operation:
+            methods: ["GET","POST","PUT","DELETE","OPTIONS"]
+            ports: ["8000"]
+    # Allow health checks from kubelet
+    - to:
+        - operation:
+            paths: ["/healthz", "/readyz", "/metrics"]
+            ports: ["8000"]
+---
+# ── AuthorizationPolicy: worker-service ───────────────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-worker-service
+  namespace: ai-saas
+spec:
+  selector:
+    matchLabels:
+      app: worker-service
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/ai-saas/sa/api-service"
+      to:
+        - operation:
+            methods: ["POST"]
+            ports: ["8001"]
+---
+# ── AuthorizationPolicy: payment-worker ───────────────────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-payment-worker
+  namespace: ai-saas
+spec:
+  selector:
+    matchLabels:
+      app: payment-worker
+  rules:
+    - from:
+        - source:
+            principals:
+              - "cluster.local/ns/ai-saas/sa/api-service"
+              - "cluster.local/ns/ai-saas/sa/webhook-handler"
+      to:
+        - operation:
+            methods: ["POST"]
+            ports: ["8002"]
+---
+# ── RequestAuthentication: validate JWTs from SPIRE ──────────────────────
+apiVersion: security.istio.io/v1beta1
+kind: RequestAuthentication
+metadata:
+  name: spire-jwt-auth
+  namespace: ai-saas
+spec:
+  jwtRules:
+    - issuer: "spiffe://ai-saas.prod"
+      jwksUri: "https://spire-server.spire.svc.cluster.local:8081/keys"
+      audiences:
+        - "ai-saas-api"
+        - "ai-saas-worker"
+      forwardOriginalToken: true
+---
+# ── DestinationRule: enforce mTLS to all services ─────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: mtls-all-services
+  namespace: ai-saas
+spec:
+  host: "*.ai-saas.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        connectTimeout: 3s
+        tcpKeepalive:
+          time: 7200s
+          interval: 75s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 100
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+# ── DestinationRule: postgres — mTLS ──────────────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: mtls-postgres
+  namespace: ai-saas
+spec:
+  host: "postgres-service.ai-saas.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+---
+# ── VirtualService: API gateway routing with timeout + retry ──────────────
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: api-service-vs
+  namespace: ai-saas
+spec:
+  hosts:
+    - "api-service"
+    - "api.ai-saas.prod"
+  gateways:
+    - istio-system/ai-saas-gateway
+    - mesh
+  http:
+    - match:
+        - uri:
+            prefix: "/v1/"
+        - uri:
+            prefix: "/v2/"
+        - uri:
+            prefix: "/health"
+      timeout: 30s
+      retries:
+        attempts: 3
+        perTryTimeout: 10s
+        retryOn: "5xx,reset,connect-failure"
+      route:
+        - destination:
+            host: api-service
+            port:
+              number: 8000
+          weight: 100
+      headers:
+        request:
+          add:
+            x-forwarded-proto: "https"
+          remove:
+            - "x-real-ip"        # strip before forwarding to prevent spoofing
+        response:
+          add:
+            strict-transport-security: "max-age=63072000; includeSubDomains; preload"
+            x-frame-options: "DENY"
+            x-content-type-options: "nosniff"
+            x-xss-protection: "1; mode=block"
+            referrer-policy: "strict-origin-when-cross-origin"
+---
+# ── Gateway: HTTPS-only ingress ───────────────────────────────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: ai-saas-gateway
+  namespace: istio-system
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      tls:
+        mode: SIMPLE
+        credentialName: ai-saas-tls-cert   # cert-manager managed
+        minProtocolVersion: TLSV1_3
+        cipherSuites:
+          - "ECDHE-ECDSA-AES256-GCM-SHA384"
+          - "ECDHE-RSA-AES256-GCM-SHA384"
+          - "ECDHE-ECDSA-CHACHA20-POLY1305"
+      hosts:
+        - "api.ai-saas.prod"
+        - "*.ai-saas.prod"
+    # Redirect HTTP → HTTPS
+    - port:
+        number: 80
+        name: http-redirect
+        protocol: HTTP
+      tls:
+        httpsRedirect: true
+      hosts:
+        - "*.ai-saas.prod"
+---
+# ── Istio Sidecar: restrict egress to only known services ─────────────────
+apiVersion: networking.istio.io/v1beta1
+kind: Sidecar
+metadata:
+  name: default-sidecar
+  namespace: ai-saas
+spec:
+  egress:
+    - hosts:
+        - "./*"                    # same namespace
+        - "istio-system/*"
+        - "spire/*"
+        - "monitoring/*"
+  outboundTrafficPolicy:
+    mode: REGISTRY_ONLY           # block all unknown egress

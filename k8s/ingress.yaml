@@ -1,0 +1,53 @@
+# ────────────────────────────────────────────────────────────────
+# Ingress — GKE Managed Certificate + Global HTTPS Load Balancer
+# ────────────────────────────────────────────────────────────────
+apiVersion: networking.gke.io/v1
+kind: ManagedCertificate
+metadata:
+  name: prompt-api-cert
+  namespace: universal-ai
+spec:
+  domains:
+    - api.promptintel.io
+    - api-staging.promptintel.io
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: prompt-api-ingress
+  namespace: universal-ai
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    networking.gke.io/managed-certificates: "prompt-api-cert"
+    kubernetes.io/ingress.global-static-ip-name: "prompt-api-global-ip"
+    # Cloud Armor security policy
+    networking.gke.io/v1beta1.FrontendConfig: "prompt-api-frontend"
+spec:
+  defaultBackend:
+    service:
+      name: prompt-api
+      port:
+        number: 8000
+  rules:
+    - host: api.promptintel.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: prompt-api
+                port:
+                  number: 8000
+---
+# ── Frontend Config: HTTPS redirect + Cloud Armor ──────────────
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: prompt-api-frontend
+  namespace: universal-ai
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: MOVED_PERMANENTLY_DEFAULT
+  sslPolicy: prompt-intel-ssl-policy

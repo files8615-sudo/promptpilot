@@ -1,0 +1,60 @@
+name: Launch Freeze Enforcement
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches:
+      - main
+
+env:
+  FREEZE_ACTIVE: "false"
+
+jobs:
+  enforce-freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          
+      - name: Validate Changes Against Freeze Policy
+        run: |
+          if [ "$FREEZE_ACTIVE" != "true" ]; then
+            echo "Freeze is inactive. Proceeding."
+            exit 0
+          fi
+          
+          echo "🚨 LAUNCH FREEZE IS ACTIVE 🚨"
+          
+          # Get list of changed files
+          CHANGED_FILES=$(git diff --name-only origin/main HEAD)
+          
+          BANNED_PATTERNS=(
+            "^infra/"
+            "^k8s/"
+            "^terraform/"
+            "^services/billing/"
+            "^services/payments/"
+            "requirements.txt"
+            "package.json"
+          )
+          
+          VIOLATION=false
+          for file in $CHANGED_FILES; do
+            for pattern in "${BANNED_PATTERNS[@]}"; do
+              if echo "$file" | grep -Eq "$pattern"; then
+                echo "❌ BANNED CHANGE DETECTED: $file matches pattern $pattern"
+                VIOLATION=true
+              fi
+            done
+          done
+          
+          if [ "$VIOLATION" = true ]; then
+            echo ""
+            echo "🔥 DEPLOYMENT FREEZE VIOLATION 🔥"
+            echo "You are attempting to modify frozen architecture components."
+            echo "Only rollback-safe patches and observability updates are permitted."
+            echo "To override, a SEV-1 emergency label and CTO approval are required."
+            exit 1
+          else
+            echo "✅ Changes comply with freeze policy."
+          fi

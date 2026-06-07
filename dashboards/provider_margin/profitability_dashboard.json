@@ -1,0 +1,66 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "title": "Real-Time Profit Margin (%)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "avg by (provider, mode) (llm_routing_margin_pct)",
+          "legendFormat": "{{provider}} ({{mode}})"
+        }
+      ]
+    },
+    {
+      "title": "Cache Amplification Savings (USD/hr)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(rate(cache_operations_total{outcome=\"hit\"}[1h])) * 0.002",
+          "legendFormat": "Est. Savings USD"
+        }
+      ]
+    },
+    {
+      "title": "Routing Downgrade Frequency",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum by (reasoning) (rate(llm_routing_decisions_total{reasoning=~\"low_wallet_degradation|fallback.*\"}[5m]))",
+          "legendFormat": "{{reasoning}}"
+        }
+      ]
+    },
+    {
+      "title": "Provider SLA (Latency vs Cost)",
+      "type": "heatmap",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(llm_provider_latency_ms_bucket[5m])) by (le, provider))",
+          "legendFormat": "{{provider}} P95"
+        }
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 38,
+  "style": "dark",
+  "tags": ["profitability", "routing", "economics"],
+  "time": { "from": "now-1h", "to": "now" },
+  "timezone": "",
+  "title": "PromptPilot: AI Routing Economics & Profitability",
+  "uid": "routing-economics-01"
+}

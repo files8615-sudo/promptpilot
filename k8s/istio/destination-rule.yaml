@@ -1,0 +1,52 @@
+# Istio DestinationRule: Circuit breaking, outlier detection, mTLS, load balancing
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: ai-runtime-governance
+  namespace: universal-ai
+spec:
+  host: api-service
+  trafficPolicy:
+    # Least-connection load balancing for latency-sensitive AI workloads
+    loadBalancer:
+      simple: LEAST_CONN
+
+    # Enforce mTLS between all pods in the mesh
+    tls:
+      mode: ISTIO_MUTUAL
+
+    # Connection pool limits (prevents thundering herd on pod restart)
+    connectionPool:
+      http:
+        http1MaxPendingRequests: 1000
+        http2MaxRequests: 10000
+        maxRequestsPerConnection: 100
+        maxRetries: 3
+      tcp:
+        maxConnections: 10000
+        connectTimeout: 5s
+        tcpKeepalive:
+          time: 7200s
+          interval: 75s
+
+    # Outlier detection: auto-eject misbehaving pods
+    outlierDetection:
+      consecutive5xxErrors: 5
+      consecutiveGatewayErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50   # Never eject more than 50% of pods
+      minHealthPercent: 50
+
+  subsets:
+    - name: stable
+      labels:
+        version: stable
+
+    - name: canary
+      labels:
+        version: canary
+      trafficPolicy:
+        connectionPool:
+          http:
+            http1MaxPendingRequests: 100  # Limit canary traffic

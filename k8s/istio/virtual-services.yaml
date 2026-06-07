@@ -1,0 +1,43 @@
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: api-gateway-routing
+  namespace: ai-runtime
+spec:
+  hosts:
+  - "*"
+  gateways:
+  - regional-ingress-gateway
+  http:
+  - match:
+    - uri:
+        prefix: /api/v1/generate
+    route:
+    - destination:
+        host: api-gateway.ai-runtime.svc.cluster.local
+        port:
+          number: 80
+      weight: 100
+    retries:
+      attempts: 3
+      perTryTimeout: 2s
+      retryOn: gateway-error,connect-failure,refused-stream
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: VirtualService
+metadata:
+  name: governance-routing
+  namespace: ai-runtime
+spec:
+  hosts:
+  - governance-service.ai-runtime.svc.cluster.local
+  http:
+  - route:
+    - destination:
+        host: governance-service.ai-runtime.svc.cluster.local
+        port:
+          number: 50051
+    timeout: 1s
+    retries:
+      attempts: 2
+      perTryTimeout: 500ms

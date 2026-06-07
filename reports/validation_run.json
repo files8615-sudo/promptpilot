@@ -1,0 +1,96 @@
+{
+  "timestamp": "2026-05-09T20:20:01.250427+00:00",
+  "summary": {
+    "total": 14,
+    "passed": 5,
+    "failed": 9,
+    "errors": 0
+  },
+  "score_pct": 35,
+  "results": [
+    {
+      "check": "backend:health_liveness",
+      "status": "FAIL",
+      "detail": "HTTP 0",
+      "duration_ms": 8220
+    },
+    {
+      "check": "backend:openapi_schema",
+      "status": "FAIL",
+      "detail": "HTTP 0",
+      "duration_ms": 8107
+    },
+    {
+      "check": "backend:metrics_reachable",
+      "status": "FAIL",
+      "detail": "HTTP 401 (401=auth-gated/reachable, 404=no prometheus)",
+      "duration_ms": 7148
+    },
+    {
+      "check": "billing:plans_public_200",
+      "status": "FAIL",
+      "detail": "HTTP 401",
+      "duration_ms": 4091
+    },
+    {
+      "check": "billing:plans_no_auth_required",
+      "status": "FAIL",
+      "detail": "No auth header needed",
+      "duration_ms": 2064
+    },
+    {
+      "check": "billing:plans_contain_data",
+      "status": "FAIL",
+      "detail": "Non-200: 401",
+      "duration_ms": 2036
+    },
+    {
+      "check": "billing:plans_not_blocked_kill_switch",
+      "status": "PASS",
+      "detail": "Kill-switch exemption working",
+      "duration_ms": 2048
+    },
+    {
+      "check": "auth:protected_route_rejects_anon",
+      "status": "PASS",
+      "detail": "HTTP 401",
+      "duration_ms": 4100
+    },
+    {
+      "check": "auth:analyze_without_wallet_returns_402",
+      "status": "PASS",
+      "detail": "HTTP 401",
+      "duration_ms": 4086
+    },
+    {
+      "check": "observability:trace_id_on_responses",
+      "status": "FAIL",
+      "detail": "Headers: []",
+      "duration_ms": 2050
+    },
+    {
+      "check": "websocket:events_endpoint_exists",
+      "status": "PASS",
+      "detail": "HTTP 401 (401/403/426=endpoint reachable, 404=missing)",
+      "duration_ms": 2028
+    },
+    {
+      "check": "redis:connectivity",
+      "status": "FAIL",
+      "detail": "Timeout connecting to server",
+      "duration_ms": 0
+    },
+    {
+      "check": "database:connectivity_via_plans",
+      "status": "FAIL",
+      "detail": "DB may be down \u2014 plans returned 401",
+      "duration_ms": 2034
+    },
+    {
+      "check": "providers:system_not_fully_degraded",
+      "status": "PASS",
+      "detail": "System health OK \u2014 at least one provider active",
+      "duration_ms": 2031
+    }
+  ]
+}

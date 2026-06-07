@@ -1,0 +1,102 @@
+# ────────────────────────────────────────────────────────────────
+# HashiCorp Vault — Kubernetes Deployment + Raft HA Storage
+# ────────────────────────────────────────────────────────────────
+# Deploy with Helm:
+#   helm repo add hashicorp https://helm.releases.hashicorp.com
+#   helm install vault hashicorp/vault -n vault-system \
+#     --create-namespace -f k8s/vault/vault-values.yaml
+# ────────────────────────────────────────────────────────────────
+global:
+  enabled: true
+  tlsDisable: false     # Always TLS in production
+
+injector:
+  # Vault Agent Injector — patches pods with init containers that
+  # fetch secrets at pod start time, write to tmpfs (memory-only).
+  enabled: true
+  replicas: 2
+  leaderElector:
+    enabled: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+server:
+  # 3-node Raft cluster — survives 1 node failure
+  replicas: 3
+  ha:
+    enabled: true
+    raft:
+      enabled: true
+      setNodeId: true
+      config: |
+        ui = true
+
+        listener "tcp" {
+          tls_disable     = 0
+          address         = "[::]:8200"
+          cluster_address = "[::]:8201"
+          tls_cert_file   = "/vault/userconfig/tls/tls.crt"
+          tls_key_file    = "/vault/userconfig/tls/tls.key"
+        }
+
+        storage "raft" {
+          path    = "/vault/data"
+          node_id = "HOSTNAME"
+
+          retry_join {
+            leader_api_addr = "https://vault-0.vault-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "https://vault-1.vault-internal:8200"
+          }
+          retry_join {
+            leader_api_addr = "https://vault-2.vault-internal:8200"
+          }
+        }
+
+        service_registration "kubernetes" {}
+
+        # Seal with GCP KMS — Vault auto-unseals on restart
+        seal "gcpckms" {
+          project    = "PROJECT_ID"
+          region     = "global"
+          key_ring   = "vault-keyring"
+          crypto_key = "vault-unseal-key"
+        }
+
+  resources:
+    requests:
+      cpu: 500m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 512Mi
+
+  dataStorage:
+    enabled: true
+    size: 10Gi
+    storageClass: standard-rwo
+
+  affinity: |
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vault
+              component: server
+          topologyKey: topology.kubernetes.io/zone
+
+  # Readiness: Vault must be unsealed and active/standby
+  readinessProbe:
+    enabled: true
+    path: /v1/sys/health?standbyok=true&perfstandbyok=true
+    failureThreshold: 2
+
+ui:
+  enabled: true
+  serviceType: ClusterIP    # Exposed via Istio ingress only

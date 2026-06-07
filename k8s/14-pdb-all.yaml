@@ -1,0 +1,105 @@
+---
+# PodDisruptionBudgets — Zero-Downtime Guarantee for All Workloads
+#
+# PDB ensures Kubernetes won't evict too many pods simultaneously during:
+#   - Node maintenance / cordon
+#   - Cluster autoscaler scale-down
+#   - Rolling deployments
+#
+# Policy:
+#   API tier:        minAvailable=2 (always 2+ healthy pods)
+#   Worker tier:     minAvailable=1 (at least 1 worker always running)
+#   Payment workers: minAvailable=1 (critical — can't lose all workers)
+#   Redis:           minAvailable=1 (Sentinel: always 1 primary)
+#   PgBouncer:       minAvailable=1
+
+---
+# API Server PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-server-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: api
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: ai-saas-api
+---
+# Payment Workers PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: payment-workers-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: payment-workers
+---
+# General Workers PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: workers-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      tier: worker
+---
+# Redis PDB (Sentinel mode — always 1 primary available)
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: cache
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: redis
+---
+# PgBouncer PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pgbouncer-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: database
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: pgbouncer
+---
+# Grafana PDB (monitoring must survive maintenance)
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: grafana-pdb
+  namespace: universal-ai
+  labels:
+    component: pdb
+    tier: monitoring
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: grafana

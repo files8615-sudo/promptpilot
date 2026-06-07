@@ -1,0 +1,183 @@
+---
+# KEDA ScaledObjects — Event-Driven Autoscaling for Workers
+#
+# KEDA (Kubernetes Event-Driven Autoscaling) scales payment and billing workers
+# based on actual queue depth, not CPU/memory. This ensures:
+#   - Workers scale UP when Redis billing:events stream has lag
+#   - Workers scale DOWN when queues are drained (cost efficiency)
+#   - Payment retry worker scales with retry queue size
+#
+# Prerequisites:
+#   helm install keda kedacore/keda --namespace keda
+
+---
+# Payment Worker ScaledObject — Redis Stream trigger
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: payment-workers-scaler
+  namespace: universal-ai
+  labels:
+    app: payment-workers
+spec:
+  scaleTargetRef:
+    name: payment-workers
+    kind: Deployment
+  minReplicaCount: 2              # Always 2 for HA (aligned with PDB minAvailable=1)
+  maxReplicaCount: 10
+  pollingInterval: 15             # Check every 15 seconds
+  cooldownPeriod: 120             # Wait 2 min before scaling down
+  advanced:
+    restoreToOriginalReplicaCount: false
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 30
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+        scaleDown:
+          stabilizationWindowSeconds: 300    # 5 min stabilization before scale-down
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 120
+  triggers:
+    # Scale based on Redis Stream consumer group lag
+    - type: redis-streams
+      metadata:
+        address: redis-service:6379
+        stream: billing:events
+        consumerGroup: payment-workers
+        lagCount: "20"            # Scale up when lag > 20 messages per replica
+        activationLagCount: "5"   # Activate scaler when lag > 5
+      authenticationRef:
+        name: redis-trigger-auth
+---
+# Billing Worker ScaledObject
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: billing-workers-scaler
+  namespace: universal-ai
+  labels:
+    app: workers
+spec:
+  scaleTargetRef:
+    name: workers
+    kind: Deployment
+  minReplicaCount: 2
+  maxReplicaCount: 15
+  pollingInterval: 30
+  cooldownPeriod: 180
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis-service:6379
+        stream: billing:events
+        consumerGroup: billing-workers
+        lagCount: "50"
+        activationLagCount: "10"
+      authenticationRef:
+        name: redis-trigger-auth
+    # Also scale on DB retry queue depth
+    - type: postgresql
+      metadata:
+        query: >
+          SELECT COUNT(*) FROM payment_retry_queue
+          WHERE status = 'pending'
+          AND scheduled_at <= NOW();
+        targetQueryValue: "10"    # 1 replica per 10 pending retries
+        connectionFromEnv: DATABASE_URL
+---
+# TriggerAuthentication for Redis
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: redis-trigger-auth
+  namespace: universal-ai
+spec:
+  secretTargetRef:
+    - parameter: password
+      name: redis-credentials
+      key: password
+---
+# Reconciliation CronJob — daily full reconciliation run
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: payment-reconciliation-daily
+  namespace: universal-ai
+  labels:
+    component: reconciliation
+spec:
+  schedule: "0 2 * * *"          # 2am UTC daily
+  timeZone: "UTC"
+  concurrencyPolicy: Forbid       # Never run two reconciliations concurrently
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600  # Timeout after 1 hour
+      template:
+        metadata:
+          labels:
+            component: reconciliation
+        spec:
+          serviceAccountName: payment-worker-sa
+          restartPolicy: OnFailure
+          containers:
+            - name: reconcile
+              image: gcr.io/my-project/ai-saas-api:latest
+              command:
+                - python
+                - -c
+                - |
+                  import asyncio
+                  from workers.payment_reconciliation.reconciliation_worker import run_reconciliation
+                  import json, sys
+                  async def main():
+                      report = await run_reconciliation(lookback_days=3)
+                      print(json.dumps({
+                          "checked": report.total_checked,
+                          "mismatches": report.mismatch_count,
+                          "errors": len(report.errors),
+                          "discrepancy": str(report.discrepancy_amount),
+                      }))
+                      if report.mismatch_count > 0 or len(report.errors) > 0:
+                          sys.exit(1)   # Non-zero exit triggers Job backoff
+                  asyncio.run(main())
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: postgres-credentials
+                      key: url
+                - name: RAZORPAY_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: razorpay-credentials
+                      key: key-id
+                - name: RAZORPAY_KEY_SECRET
+                  valueFrom:
+                    secretKeyRef:
+                      name: razorpay-credentials
+                      key: key-secret
+                - name: STRIPE_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: stripe-credentials
+                      key: secret-key
+              resources:
+                requests:
+                  cpu: "250m"
+                  memory: "256Mi"
+                limits:
+                  cpu: "500m"
+                  memory: "512Mi"
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                allowPrivilegeEscalation: false

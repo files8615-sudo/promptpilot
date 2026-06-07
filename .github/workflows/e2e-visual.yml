@@ -1,0 +1,235 @@
+name: E2E + Visual + Performance + Chaos
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main]
+
+jobs:
+  # ── Stage 1: Build ─────────────────────────────────────────────────────────
+  build:
+    name: Build Application
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-output
+          path: frontend/dist/
+          retention-days: 1
+
+  # ── Stage 2: E2E Tests ─────────────────────────────────────────────────────
+  e2e:
+    name: E2E Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Run E2E tests
+        run: npx playwright test tests/e2e/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-report
+          path: frontend/tests/.results/
+          retention-days: 7
+
+  # ── Stage 3: Visual Regression ─────────────────────────────────────────────
+  visual:
+    name: Visual Regression
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Run visual regression tests
+        run: npx playwright test tests/visual/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: visual-diff
+          path: |
+            frontend/tests/.results/
+            frontend/tests/**/*.png
+          retention-days: 7
+
+  # ── Stage 4: Performance Gates (CI ENFORCED) ───────────────────────────────
+  performance:
+    name: Performance Gates
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: "🚦 Performance budget enforcement"
+        run: npx playwright test tests/perf/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: perf-report
+          path: frontend/tests/.results/
+          retention-days: 7
+
+  # ── Stage 5: Chaos Testing ─────────────────────────────────────────────────
+  chaos:
+    name: Chaos Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: "🌪️ Chaos resilience tests"
+        run: npx playwright test tests/chaos/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: chaos-report
+          path: frontend/tests/.results/
+          retention-days: 7
+
+  # ── Stage 6: Stress + Value Visibility ─────────────────────────────────────
+  stress:
+    name: Stress + Value Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: "📊 Value visibility + session stress + burst tests"
+        run: npx playwright test tests/stress/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stress-report
+          path: frontend/tests/.results/
+          retention-days: 7
+
+  # ── Stage 7: Stability (Flicker + Interruption + Lifecycle) ────────────────
+  stability:
+    name: Stability Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: "🔒 Value stability + interruption + background recovery"
+        run: npx playwright test tests/stability/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: stability-report
+          path: frontend/tests/.results/
+          retention-days: 7
+
+  # ── Stage 8: Consistency (Cross-Component + Drift + Idle) ──────────────────
+  consistency:
+    name: Consistency Tests
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: "🔗 Cross-component + render drift + idle cycle tests"
+        run: npx playwright test tests/consistency/ --reporter=github
+        working-directory: frontend
+        env:
+          CI: true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: consistency-report
+          path: frontend/tests/.results/
+          retention-days: 7

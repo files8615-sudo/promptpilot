@@ -1,0 +1,288 @@
+{
+  "title": "Payment Operations Dashboard",
+  "uid": "payment-ops-v1",
+  "schemaVersion": 38,
+  "tags": ["payments", "billing", "finance"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {"from": "now-24h", "to": "now"},
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Total Revenue (24h)",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "targets": [{
+        "expr": "sum(increase(payment_amount_inr_total[24h]))",
+        "legendFormat": "INR Revenue"
+      }],
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "reduceOptions": {"calcs": ["lastNotNull"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyINR",
+          "color": {"mode": "thresholds"},
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "super-light-blue", "value": 100000}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Payment Success Rate",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "targets": [{
+        "expr": "rate(webhook_verify_active_secret_hit_total[1h]) / (rate(webhook_verify_active_secret_hit_total[1h]) + rate(webhook_verify_failure_total[1h])) * 100",
+        "legendFormat": "Success %"
+      }],
+      "options": {
+        "colorMode": "background",
+        "reduceOptions": {"calcs": ["lastNotNull"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": {
+            "steps": [
+              {"color": "red", "value": null},
+              {"color": "yellow", "value": 95},
+              {"color": "green", "value": 99}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Webhook Failures (1h)",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "targets": [{
+        "expr": "increase(webhook_verify_failure_total[1h])",
+        "legendFormat": "{{provider}}"
+      }],
+      "options": {
+        "colorMode": "background",
+        "reduceOptions": {"calcs": ["lastNotNull"]}
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 5},
+              {"color": "red", "value": 20}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Gateway Clock Skew P99",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "targets": [{
+        "expr": "histogram_quantile(0.99, rate(webhook_clock_skew_seconds_bucket[5m]))",
+        "legendFormat": "{{provider}}"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 60},
+              {"color": "red", "value": 240}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Webhook Events Rate by Provider",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "targets": [
+        {
+          "expr": "rate(webhook_verify_active_secret_hit_total[5m])",
+          "legendFormat": "{{provider}} - success"
+        },
+        {
+          "expr": "rate(webhook_verify_failure_total[5m])",
+          "legendFormat": "{{provider}} - failed"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "reqps"}
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Webhook Clock Skew Distribution",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, rate(webhook_clock_skew_seconds_bucket[5m]))",
+          "legendFormat": "p50 {{provider}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, rate(webhook_clock_skew_seconds_bucket[5m]))",
+          "legendFormat": "p95 {{provider}}"
+        },
+        {
+          "expr": "histogram_quantile(0.99, rate(webhook_clock_skew_seconds_bucket[5m]))",
+          "legendFormat": "p99 {{provider}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Recent Webhook Secret Rotation Events",
+      "gridPos": {"h": 6, "w": 12, "x": 0, "y": 12},
+      "targets": [
+        {
+          "expr": "increase(webhook_verify_previous_secret_hit_total[1h])",
+          "legendFormat": "{{provider}} - prev secret hits"
+        }
+      ],
+      "options": {
+        "footer": {"show": true, "reducer": ["sum"]}
+      }
+    },
+    {
+      "id": 8,
+      "type": "gauge",
+      "title": "Razorpay Gateway Health",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 18},
+      "targets": [{
+        "expr": "1",
+        "legendFormat": "Razorpay"
+      }],
+      "options": {
+        "minValue": 0,
+        "maxValue": 1,
+        "thresholds": {
+          "steps": [
+            {"color": "red", "value": null},
+            {"color": "green", "value": 1}
+          ]
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "gauge",
+      "title": "Stripe Gateway Health",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 18},
+      "targets": [{
+        "expr": "1",
+        "legendFormat": "Stripe"
+      }],
+      "options": {
+        "minValue": 0,
+        "maxValue": 1,
+        "thresholds": {
+          "steps": [
+            {"color": "red", "value": null},
+            {"color": "green", "value": 1}
+          ]
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "stat",
+      "title": "Retry Queue Depth",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 18},
+      "targets": [{
+        "expr": "payment_retry_queue_depth",
+        "legendFormat": "Pending retries"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 10},
+              {"color": "red", "value": 50}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "DLQ Size",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 18},
+      "targets": [{
+        "expr": "payment_dlq_size",
+        "legendFormat": "Dead Letter Queue"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "color": {"mode": "fixed", "fixedColor": "red"},
+          "thresholds": {
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Reconciliation Mismatches Over Time",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 22},
+      "targets": [
+        {
+          "expr": "payment_reconciliation_mismatches_total",
+          "legendFormat": "Mismatches"
+        },
+        {
+          "expr": "payment_reconciliation_missing_in_db_total",
+          "legendFormat": "Missing in DB"
+        },
+        {
+          "expr": "payment_reconciliation_discrepancy_inr",
+          "legendFormat": "Total Discrepancy (INR)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 2
+          }
+        }
+      }
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "name": "Deployments",
+        "datasource": "-- Grafana --",
+        "enable": true,
+        "hide": false,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "type": "dashboard"
+      }
+    ]
+  }
+}

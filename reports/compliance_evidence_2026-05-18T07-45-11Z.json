@@ -1,0 +1,255 @@
+{
+  "generated_at": "2026-05-18T07-45-11Z",
+  "score_pct": 96,
+  "summary": {
+    "total": 27,
+    "passed": 26,
+    "failed": 1,
+    "warned": 0
+  },
+  "controls": [
+    {
+      "control_id": "CC6.1-01",
+      "framework": "SOC2/ISO27001",
+      "title": "RS256 enforced, no HS256 fallback",
+      "status": "PASS",
+      "detail": "No HS256 refs in auth.py",
+      "file_ref": "auth.py",
+      "collected_at": "2026-05-18T07:45:11.511047+00:00"
+    },
+    {
+      "control_id": "CC6.1-02",
+      "framework": "SOC2/ISO27001",
+      "title": "JWT algorithm whitelist set",
+      "status": "PASS",
+      "detail": "Whitelist: \"RS256\", \"ES256\"",
+      "file_ref": "auth.py",
+      "collected_at": "2026-05-18T07:45:11.511603+00:00"
+    },
+    {
+      "control_id": "CC6.1-03",
+      "framework": "SOC2/ISO27001",
+      "title": "require_mfa dependency present",
+      "status": "PASS",
+      "detail": "require_mfa() in dependencies.py",
+      "file_ref": "dependencies.py",
+      "collected_at": "2026-05-18T07:45:11.511813+00:00"
+    },
+    {
+      "control_id": "CC6.1-04",
+      "framework": "SOC2/ISO27001",
+      "title": "MFA on governance mutations",
+      "status": "PASS",
+      "detail": "require_mfa in governance.py",
+      "file_ref": "routers/governance.py",
+      "collected_at": "2026-05-18T07:45:11.512277+00:00"
+    },
+    {
+      "control_id": "CC6.1-05",
+      "framework": "SOC2/ISO27001",
+      "title": "MFA on enterprise onboarding/roles",
+      "status": "PASS",
+      "detail": "require_mfa in enterprise_ops_router.py",
+      "file_ref": "routers/enterprise_ops/enterprise_ops_router.py",
+      "collected_at": "2026-05-18T07:45:11.512516+00:00"
+    },
+    {
+      "control_id": "CC6.1-06",
+      "framework": "SOC2/ISO27001",
+      "title": "MFA on code-edit endpoints",
+      "status": "FAIL",
+      "detail": "MISSING",
+      "file_ref": "routers/secure_edit.py",
+      "collected_at": "2026-05-18T07:45:11.512964+00:00"
+    },
+    {
+      "control_id": "CC6.1-07",
+      "framework": "SOC2/ISO27001",
+      "title": "Session revocation endpoint present",
+      "status": "PASS",
+      "detail": "Revoke/logout in auth router",
+      "file_ref": "routers/auth.py",
+      "collected_at": "2026-05-18T07:45:11.513179+00:00"
+    },
+    {
+      "control_id": "CC6.7-01",
+      "framework": "SOC2/ISO27001",
+      "title": "RSA key generation script present",
+      "status": "PASS",
+      "detail": "generate_rsa_keys.py found",
+      "file_ref": "scripts/generate_rsa_keys.py",
+      "collected_at": "2026-05-18T07:45:11.513254+00:00"
+    },
+    {
+      "control_id": "CC6.7-02",
+      "framework": "SOC2/ISO27001",
+      "title": "RSA key size >= 2048",
+      "status": "PASS",
+      "detail": "Sizes found: {'4096', '2048'}",
+      "file_ref": "scripts/generate_rsa_keys.py",
+      "collected_at": "2026-05-18T07:45:11.513520+00:00"
+    },
+    {
+      "control_id": "CC6.7-03",
+      "framework": "SOC2/ISO27001",
+      "title": "Secret rotation service implemented",
+      "status": "PASS",
+      "detail": "services/secret_rotation.py found",
+      "file_ref": "services/secret_rotation.py",
+      "collected_at": "2026-05-18T07:45:11.513572+00:00"
+    },
+    {
+      "control_id": "CC7-01",
+      "framework": "SOC2/ISO27001",
+      "title": "Audit log router present",
+      "status": "PASS",
+      "detail": "routers/audit.py found",
+      "file_ref": "routers/audit.py",
+      "collected_at": "2026-05-18T07:45:11.513622+00:00"
+    },
+    {
+      "control_id": "CC7-02",
+      "framework": "SOC2/ISO27001",
+      "title": "Immutable audit log model referenced",
+      "status": "PASS",
+      "detail": "AuditLog/edit_audit_log in audit.py",
+      "file_ref": "routers/audit.py",
+      "collected_at": "2026-05-18T07:45:11.513907+00:00"
+    },
+    {
+      "control_id": "CC7-03",
+      "framework": "SOC2/ISO27001",
+      "title": "Prometheus cardinality fix (route-template grouping)",
+      "status": "PASS",
+      "detail": "route_template grouping in observability/middleware.py",
+      "file_ref": "observability/middleware.py",
+      "collected_at": "2026-05-18T07:45:11.514334+00:00"
+    },
+    {
+      "control_id": "CC7-04",
+      "framework": "SOC2/ISO27001",
+      "title": "Zero-trust security event metrics",
+      "status": "PASS",
+      "detail": "zero_trust_rejections_total counter in metrics.py",
+      "file_ref": "metrics.py",
+      "collected_at": "2026-05-18T07:45:11.514591+00:00"
+    },
+    {
+      "control_id": "CC7-05",
+      "framework": "SOC2/ISO27001",
+      "title": "Redis debug print() leakage removed",
+      "status": "PASS",
+      "detail": "No DEBUG print with Redis URL in shared_state.py",
+      "file_ref": "shared_state.py",
+      "collected_at": "2026-05-18T07:45:11.514994+00:00"
+    },
+    {
+      "control_id": "CC6-AC-01",
+      "framework": "SOC2/ISO27001",
+      "title": "require_admin RBAC dependency",
+      "status": "PASS",
+      "detail": "require_admin() in dependencies.py",
+      "file_ref": "dependencies.py",
+      "collected_at": "2026-05-18T07:45:11.515180+00:00"
+    },
+    {
+      "control_id": "CC6-AC-02",
+      "framework": "SOC2/ISO27001",
+      "title": "require_role factory implemented",
+      "status": "PASS",
+      "detail": "require_role() in dependencies.py",
+      "file_ref": "dependencies.py",
+      "collected_at": "2026-05-18T07:45:11.515356+00:00"
+    },
+    {
+      "control_id": "CC6-AC-03",
+      "framework": "SOC2/ISO27001",
+      "title": "PostgreSQL RLS session isolation",
+      "status": "PASS",
+      "detail": "SET LOCAL app.current_tenant applied per session",
+      "file_ref": "dependencies.py",
+      "collected_at": "2026-05-18T07:45:11.515583+00:00"
+    },
+    {
+      "control_id": "CC6-AC-04",
+      "framework": "SOC2/ISO27001",
+      "title": "Zero-trust middleware active",
+      "status": "PASS",
+      "detail": "ZeroTrust middleware in api.py",
+      "file_ref": "api.py",
+      "collected_at": "2026-05-18T07:45:11.517149+00:00"
+    },
+    {
+      "control_id": "CC8-01",
+      "framework": "SOC2/ISO27001",
+      "title": "Secure code-edit workflow with audit trail",
+      "status": "PASS",
+      "detail": "routers/secure_edit.py found",
+      "file_ref": "routers/secure_edit.py",
+      "collected_at": "2026-05-18T07:45:11.517270+00:00"
+    },
+    {
+      "control_id": "CC8-02",
+      "framework": "SOC2/ISO27001",
+      "title": "Deployment checklist documented",
+      "status": "PASS",
+      "detail": "DEPLOYMENT_CHECKLIST.md present",
+      "file_ref": "DEPLOYMENT_CHECKLIST.md",
+      "collected_at": "2026-05-18T07:45:11.517354+00:00"
+    },
+    {
+      "control_id": "CC7.3-01",
+      "framework": "SOC2/ISO27001",
+      "title": "IR runbooks present",
+      "status": "PASS",
+      "detail": "2 runbook(s) in docs/runbooks/",
+      "file_ref": "docs/runbooks/",
+      "collected_at": "2026-05-18T07:45:11.517973+00:00"
+    },
+    {
+      "control_id": "CC7.3-02",
+      "framework": "SOC2/ISO27001",
+      "title": "SRE automated recovery script",
+      "status": "PASS",
+      "detail": "scripts/sre_recovery.py found",
+      "file_ref": "scripts/sre_recovery.py",
+      "collected_at": "2026-05-18T07:45:11.518037+00:00"
+    },
+    {
+      "control_id": "CC9-01",
+      "framework": "SOC2/ISO27001",
+      "title": "Backup/restore script present",
+      "status": "PASS",
+      "detail": "scripts/backup-restore.sh found",
+      "file_ref": "scripts/backup-restore.sh",
+      "collected_at": "2026-05-18T07:45:11.518086+00:00"
+    },
+    {
+      "control_id": "CC9-02",
+      "framework": "SOC2/ISO27001",
+      "title": "WAL archiving script present",
+      "status": "PASS",
+      "detail": "scripts/wal-archiver.sh found",
+      "file_ref": "scripts/wal-archiver.sh",
+      "collected_at": "2026-05-18T07:45:11.518128+00:00"
+    },
+    {
+      "control_id": "VULN-01",
+      "framework": "NIST-CSF",
+      "title": "Red-team security audit report",
+      "status": "PASS",
+      "detail": "RED_TEAM_AUDIT_REPORT.md found",
+      "file_ref": "docs/security/RED_TEAM_AUDIT_REPORT.md",
+      "collected_at": "2026-05-18T07:45:11.518186+00:00"
+    },
+    {
+      "control_id": "VULN-02",
+      "framework": "NIST-CSF",
+      "title": "Privacy engineering (GDPR/CCPA) report",
+      "status": "PASS",
+      "detail": "PRIVACY_ENGINEERING_REPORT.md found",
+      "file_ref": "docs/security/PRIVACY_ENGINEERING_REPORT.md",
+      "collected_at": "2026-05-18T07:45:11.518242+00:00"
+    }
+  ]
+}

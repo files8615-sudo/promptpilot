@@ -1,0 +1,106 @@
+apiVersion: security.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default-strict-mtls
+  namespace: default
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1beta1
+kind: AuthorizationPolicy
+metadata:
+  name: workload-attestation-spiffe
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: runtime-governance-api
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        # Enforce workload identity using SPIFFE/SPIRE dynamic SVIDs
+        principals: ["spiffe://cluster.local/ns/default/sa/runtime-governance-sa"]
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: ServiceEntry
+metadata:
+  name: external-llm-allowlist
+  namespace: default
+spec:
+  hosts:
+  - api.openai.com
+  - api.anthropic.com
+  - api.groq.com
+  - api.cohere.ai
+  ports:
+  - number: 443
+    name: https
+    protocol: HTTPS
+  resolution: DNS
+  location: MESH_EXTERNAL
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: external-llm-circuit-breakers
+  namespace: default
+spec:
+  host: api.openai.com
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 500
+        connectTimeout: 2s
+      http:
+        http1MaxPendingRequests: 100
+        maxRequestsPerConnection: 50
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 15s
+      maxEjectionPercent: 100
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: external-anthropic-circuit-breakers
+  namespace: default
+spec:
+  host: api.anthropic.com
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 500
+        connectTimeout: 2s
+      http:
+        http1MaxPendingRequests: 100
+        maxRequestsPerConnection: 50
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 15s
+      maxEjectionPercent: 100
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: DestinationRule
+metadata:
+  name: internal-api-mesh-policy
+  namespace: default
+spec:
+  host: runtime-governance-api.default.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    connectionPool:
+      tcp:
+        maxConnections: 2048
+      http:
+        http2MaxRequests: 1024
+        maxRequestsPerConnection: 200
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

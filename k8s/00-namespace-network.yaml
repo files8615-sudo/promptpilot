@@ -1,0 +1,142 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: universal-ai
+  labels:
+    name: universal-ai
+---
+apiVersion: v1
+kind: NetworkPolicy
+metadata:
+  name: deny-all-ingress
+  namespace: universal-ai
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+---
+apiVersion: v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress
+  namespace: universal-ai
+spec:
+  podSelector:
+    matchLabels:
+      tier: api
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: ingress-nginx
+    ports:
+    - protocol: TCP
+      port: 8000
+---
+apiVersion: v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres
+  namespace: universal-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: postgres
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          tier: api
+    ports:
+    - protocol: TCP
+      port: 5432
+---
+apiVersion: v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis
+  namespace: universal-ai
+spec:
+  podSelector:
+    matchLabels:
+      app: redis
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          tier: api
+    - podSelector:
+        matchLabels:
+          tier: worker
+    ports:
+    - protocol: TCP
+      port: 6379
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: api-config
+  namespace: universal-ai
+data:
+  LOG_LEVEL: "INFO"
+  WORKER_CLASS: "uvicorn.workers.UvicornWorker"
+  WORKERS: "4"
+  THREADS: "2"
+  WORKER_CONNECTIONS: "1000"
+  TIMEOUT: "120"
+  GRACEFUL_TIMEOUT: "30"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: universal-ai
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        cluster: 'universal-ai'
+        environment: 'production'
+    alerting:
+      alertmanagers:
+      - static_configs:
+        - targets: ['alertmanager:9093']
+    rule_files:
+    - '/etc/prometheus/rules/*.yml'
+    scrape_configs:
+    - job_name: 'api'
+      kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: ['universal-ai']
+      relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        action: keep
+        regex: 'api'
+      - source_labels: [__meta_kubernetes_pod_container_port_number]
+        action: keep
+        regex: '9090'
+    - job_name: 'postgres'
+      static_configs:
+      - targets: ['localhost:9187']
+    - job_name: 'redis'
+      static_configs:
+      - targets: ['redis-exporter:9121']
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tls-cert
+  namespace: universal-ai
+type: kubernetes.io/tls
+data:
+  tls.crt: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t
+  tls.key: LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t

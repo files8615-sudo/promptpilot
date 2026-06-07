@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prompt-metrics-sidecar
+  labels:
+    app: prompt-engine
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prompt-engine-sidecar
+  template:
+    metadata:
+      labels:
+        app: prompt-engine-sidecar
+    spec:
+      containers:
+        - name: metrics-sidecar
+          # Use the built image for the sidecar. Build with:
+          # docker build -t prompt-metrics-sidecar:latest -f docker/metrics-sidecar/Dockerfile .
+          image: prompt-metrics-sidecar:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: METRICS_SIDECAR_PORT
+              value: "9101"
+            - name: METRICS_SIDECAR_POLL_INTERVAL
+              value: "5"
+          ports:
+            - containerPort: 9101
+
+# Note: In production you would build a small image with the code instead of using a generic python image

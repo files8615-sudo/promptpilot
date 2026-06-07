@@ -1,0 +1,34 @@
+# OpenTelemetry core
+opentelemetry-api>=1.24.0
+opentelemetry-sdk>=1.24.0
+
+# OTLP exporters (gRPC + HTTP)
+opentelemetry-exporter-otlp>=1.24.0
+opentelemetry-exporter-otlp-proto-grpc>=1.24.0
+opentelemetry-exporter-otlp-proto-http>=1.24.0
+
+# Auto-instrumentation packages
+opentelemetry-instrumentation-fastapi>=0.45b0
+opentelemetry-instrumentation-sqlalchemy>=0.45b0
+opentelemetry-instrumentation-redis>=0.45b0
+opentelemetry-instrumentation-httpx>=0.45b0
+opentelemetry-instrumentation-requests>=0.45b0
+opentelemetry-instrumentation-asyncpg>=0.45b0
+opentelemetry-instrumentation-aiohttp-client>=0.45b0
+opentelemetry-instrumentation-logging>=0.45b0
+
+# Prometheus exporter
+opentelemetry-exporter-prometheus>=0.45b0
+prometheus-client>=0.20.0
+
+# W3C Baggage propagation
+opentelemetry-propagator-b3>=1.24.0
+
+# Jaeger exporter (legacy UDP, optional)
+# opentelemetry-exporter-jaeger>=1.21.0
+
+# Structural logging
+python-json-logger>=2.0.7
+
+# Async test support
+pytest-asyncio>=0.23.6

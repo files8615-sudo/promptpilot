@@ -1,0 +1,90 @@
+{
+  "title": "PromptPilot — Billing & Wallet",
+  "uid": "pp-billing-wallet",
+  "tags": ["promptpilot", "billing", "wallet"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "schemaVersion": 38,
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Total Revenue Today (USD)",
+      "gridPos": {"x": 0, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(increase(wallet_credit_usd_sum[24h]))", "legendFormat": "revenue"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD", "thresholds": {"steps": [{"color": "green", "value": null}]}}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Invoices Issued Today",
+      "gridPos": {"x": 4, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(increase(invoice_issued_total[24h]))", "legendFormat": "invoices"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}]}}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "Reconciliation Drift (USD)",
+      "gridPos": {"x": 8, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(billing_reconciliation_drift_usd_sum)", "legendFormat": "drift USD"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 0.01}, {"color": "red", "value": 1.0}]}}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "Billing Worker Lag (s)",
+      "gridPos": {"x": 12, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "histogram_quantile(0.99, rate(billing_worker_lag_seconds_bucket[5m]))", "legendFormat": "p99 lag"}],
+      "fieldConfig": {"defaults": {"unit": "s", "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 30}, {"color": "red", "value": 120}]}}}
+    },
+    {
+      "id": 5, "type": "stat", "title": "Orphaned Reservations",
+      "gridPos": {"x": 16, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(increase(reservation_orphan_total[1h]))", "legendFormat": "orphans/hr"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 5}, {"color": "red", "value": 20}]}}}
+    },
+    {
+      "id": 6, "type": "stat", "title": "DLQ Events (1h)",
+      "gridPos": {"x": 20, "y": 0, "w": 4, "h": 4},
+      "targets": [{"expr": "sum(increase(redis_dlq_events_total[1h]))", "legendFormat": "dlq/hr"}],
+      "fieldConfig": {"defaults": {"thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 1}, {"color": "red", "value": 10}]}}}
+    },
+    {
+      "id": 10, "type": "timeseries", "title": "Wallet Credits vs Debits (USD/min)",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(wallet_credit_usd_sum[1m])", "legendFormat": "credits USD/min"},
+        {"expr": "rate(wallet_debit_usd_sum[1m])",  "legendFormat": "debits USD/min"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD"}}
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "Billing Events by Type",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(billing_events_total[1m])", "legendFormat": "{{event_type}}"}]
+    },
+    {
+      "id": 20, "type": "timeseries", "title": "Reconciliation Drift Over Time",
+      "gridPos": {"x": 0, "y": 12, "w": 12, "h": 8},
+      "targets": [{"expr": "billing_reconciliation_drift_usd_sum", "legendFormat": "drift USD"}],
+      "fieldConfig": {"defaults": {"unit": "currencyUSD"}, "overrides": [{"matcher": {"id": "byName", "options": "drift USD"}, "properties": [{"id": "color", "value": {"fixedColor": "red", "mode": "fixed"}}]}]}
+    },
+    {
+      "id": 21, "type": "timeseries", "title": "Billing Worker Lag (p50/p95/p99)",
+      "gridPos": {"x": 12, "y": 12, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "histogram_quantile(0.50, rate(billing_worker_lag_seconds_bucket[5m]))", "legendFormat": "p50"},
+        {"expr": "histogram_quantile(0.95, rate(billing_worker_lag_seconds_bucket[5m]))", "legendFormat": "p95"},
+        {"expr": "histogram_quantile(0.99, rate(billing_worker_lag_seconds_bucket[5m]))", "legendFormat": "p99"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 30, "type": "timeseries", "title": "Invoice Issuance by Provider",
+      "gridPos": {"x": 0, "y": 20, "w": 12, "h": 8},
+      "targets": [{"expr": "rate(invoice_issued_total[5m])", "legendFormat": "{{provider}}"}]
+    },
+    {
+      "id": 31, "type": "timeseries", "title": "Reservation Lifecycle",
+      "gridPos": {"x": 12, "y": 20, "w": 12, "h": 8},
+      "targets": [
+        {"expr": "rate(reservation_held_total[1m])", "legendFormat": "held/min"},
+        {"expr": "rate(reservation_released_total[1m])", "legendFormat": "released/min"},
+        {"expr": "rate(reservation_orphan_total[1m])", "legendFormat": "orphaned/min"}
+      ]
+    }
+  ]
+}

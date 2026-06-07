@@ -1,0 +1,2483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Router Pro — Enterprise Routing Dashboard</title>
+  <meta name="description" content="Enterprise-grade AI infrastructure routing dashboard. Monitor provider health, circuit breakers, token budgets, inference cache, and routing telemetry in real-time." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    /* ═══════════════════════════════════════════════════════
+       DESIGN SYSTEM TOKENS
+    ═══════════════════════════════════════════════════════ */
+    :root {
+      --bg-void:     #080b12;
+      --bg-deep:     #0d1117;
+      --bg-card:     #111827;
+      --bg-card-2:   #1a2235;
+      --bg-hover:    #1e2d45;
+      --border:      #1e2d40;
+      --border-light:#263650;
+
+      --text-1:  #f0f4ff;
+      --text-2:  #8fa3c0;
+      --text-3:  #4d6380;
+
+      --accent:       #3b82f6;
+      --accent-glow:  rgba(59,130,246,0.3);
+      --accent-2:     #8b5cf6;
+      --accent-3:     #06b6d4;
+
+      --green:  #10b981;
+      --yellow: #f59e0b;
+      --red:    #ef4444;
+      --orange: #f97316;
+
+      --green-bg:  rgba(16,185,129,0.10);
+      --yellow-bg: rgba(245,158,11,0.10);
+      --red-bg:    rgba(239,68,68,0.10);
+      --orange-bg: rgba(249,115,22,0.10);
+      --blue-bg:   rgba(59,130,246,0.10);
+      --purple-bg: rgba(139,92,246,0.10);
+
+      --radius-sm: 6px;
+      --radius:    10px;
+      --radius-lg: 16px;
+      --radius-xl: 24px;
+
+      --shadow-card: 0 4px 24px rgba(0,0,0,0.4), 0 1px 4px rgba(0,0,0,0.6);
+      --shadow-glow: 0 0 40px rgba(59,130,246,0.15);
+
+      --font-mono: "JetBrains Mono", monospace;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       RESET & BASE
+    ═══════════════════════════════════════════════════════ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { font-size: 14px; scroll-behavior: smooth; }
+    body {
+      font-family: "Inter", system-ui, sans-serif;
+      background: var(--bg-void);
+      color: var(--text-1);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       ANIMATED BACKGROUND GRID
+    ═══════════════════════════════════════════════════════ */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(59,130,246,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(59,130,246,0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       HEADER
+    ═══════════════════════════════════════════════════════ */
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(8,11,18,0.92);
+      backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      padding: 0 2rem;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .header-logo {
+      width: 36px; height: 36px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 18px;
+      box-shadow: 0 0 20px var(--accent-glow);
+    }
+    .header-title {
+      font-size: 1.1rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #fff, #8fa3c0);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .header-subtitle { font-size: 0.75rem; color: var(--text-3); margin-top: 1px; }
+
+    .header-right { display: flex; align-items: center; gap: 16px; }
+    .live-indicator {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 14px;
+      background: var(--green-bg);
+      border: 1px solid rgba(16,185,129,0.25);
+      border-radius: 20px;
+      font-size: 0.75rem;
+      color: var(--green);
+      font-weight: 600;
+    }
+    .live-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      animation: pulse-dot 2s infinite;
+    }
+    @keyframes pulse-dot {
+      0%,100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.5; transform: scale(0.8); }
+    }
+    .header-clock {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-3);
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       LAYOUT
+    ═══════════════════════════════════════════════════════ */
+    .app { position: relative; z-index: 1; }
+
+    .nav-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 16px 2rem 0;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-deep);
+    }
+    .nav-tab {
+      padding: 10px 20px;
+      border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+      cursor: pointer;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--text-3);
+      border: 1px solid transparent;
+      border-bottom: none;
+      transition: all 0.2s;
+      user-select: none;
+    }
+    .nav-tab:hover { color: var(--text-1); background: var(--bg-card); }
+    .nav-tab.active {
+      color: var(--accent);
+      background: var(--bg-card);
+      border-color: var(--border);
+      border-bottom: 1px solid var(--bg-card);
+      margin-bottom: -1px;
+    }
+
+    .content-area { padding: 2rem; }
+
+    .page { display: none; }
+    .page.active { display: block; }
+
+    /* ═══════════════════════════════════════════════════════
+       STAT CARDS
+    ═══════════════════════════════════════════════════════ */
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .stat-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.2s, border-color 0.2s;
+    }
+    .stat-card:hover { transform: translateY(-2px); border-color: var(--border-light); }
+    .stat-card::before {
+      content: "";
+      position: absolute;
+      top: 0; right: 0;
+      width: 80px; height: 80px;
+      border-radius: 0 0 0 80px;
+      opacity: 0.07;
+    }
+    .stat-card.blue::before { background: var(--accent); }
+    .stat-card.green::before { background: var(--green); }
+    .stat-card.purple::before { background: var(--accent-2); }
+    .stat-card.cyan::before { background: var(--accent-3); }
+    .stat-card.orange::before { background: var(--orange); }
+    .stat-card.red::before { background: var(--red); }
+
+    .stat-label { font-size: 0.72rem; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; }
+    .stat-value { font-size: 2rem; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+    .stat-value.blue { color: var(--accent); }
+    .stat-value.green { color: var(--green); }
+    .stat-value.purple { color: var(--accent-2); }
+    .stat-value.cyan { color: var(--accent-3); }
+    .stat-value.orange { color: var(--orange); }
+    .stat-value.red { color: var(--red); }
+    .stat-delta {
+      font-size: 0.75rem;
+      color: var(--text-3);
+      display: flex; align-items: center; gap: 4px;
+    }
+    .stat-delta .up { color: var(--green); }
+    .stat-delta .down { color: var(--red); }
+
+    /* ═══════════════════════════════════════════════════════
+       GRID LAYOUTS
+    ═══════════════════════════════════════════════════════ */
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+    @media (max-width: 1200px) { .grid-3 { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 800px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    /* ═══════════════════════════════════════════════════════
+       PANEL / CARD
+    ═══════════════════════════════════════════════════════ */
+    .panel {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+    .panel-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .panel-title {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text-1);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .panel-title .icon { font-size: 1rem; }
+    .panel-actions { display: flex; gap: 8px; }
+    .panel-body { padding: 20px; }
+
+    /* ═══════════════════════════════════════════════════════
+       BUTTONS
+    ═══════════════════════════════════════════════════════ */
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.18s;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { background: #2563eb; box-shadow: 0 0 20px var(--accent-glow); }
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-2);
+      border-color: var(--border-light);
+    }
+    .btn-ghost:hover { background: var(--bg-hover); color: var(--text-1); }
+    .btn-danger {
+      background: var(--red-bg);
+      color: var(--red);
+      border-color: rgba(239,68,68,0.25);
+    }
+    .btn-danger:hover { background: var(--red); color: #fff; }
+    .btn-success {
+      background: var(--green-bg);
+      color: var(--green);
+      border-color: rgba(16,185,129,0.25);
+    }
+    .btn-success:hover { background: var(--green); color: #fff; }
+    .btn-sm { padding: 4px 10px; font-size: 0.72rem; }
+
+    /* ═══════════════════════════════════════════════════════
+       BADGES / TAGS
+    ═══════════════════════════════════════════════════════ */
+    .badge {
+      display: inline-flex; align-items: center;
+      padding: 3px 9px;
+      border-radius: 20px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .badge-green  { background: var(--green-bg);  color: var(--green);  border: 1px solid rgba(16,185,129,0.3); }
+    .badge-yellow { background: var(--yellow-bg); color: var(--yellow); border: 1px solid rgba(245,158,11,0.3); }
+    .badge-red    { background: var(--red-bg);    color: var(--red);    border: 1px solid rgba(239,68,68,0.3); }
+    .badge-blue   { background: var(--blue-bg);   color: var(--accent); border: 1px solid rgba(59,130,246,0.3); }
+    .badge-purple { background: var(--purple-bg); color: var(--accent-2); border: 1px solid rgba(139,92,246,0.3); }
+    .badge-gray   { background: rgba(100,116,139,0.15); color: var(--text-2); border: 1px solid rgba(100,116,139,0.25); }
+
+    /* ═══════════════════════════════════════════════════════
+       PROVIDER CARD
+    ═══════════════════════════════════════════════════════ */
+    .provider-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .provider-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      transition: all 0.2s;
+      cursor: default;
+      position: relative;
+    }
+    .provider-card:hover {
+      border-color: var(--border-light);
+      box-shadow: var(--shadow-glow);
+      transform: translateY(-2px);
+    }
+    .provider-card.circuit-open {
+      border-color: rgba(239,68,68,0.4);
+      background: rgba(239,68,68,0.04);
+    }
+    .provider-card.circuit-half-open {
+      border-color: rgba(245,158,11,0.4);
+      background: rgba(245,158,11,0.04);
+    }
+
+    .provider-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .provider-name-row { display: flex; align-items: center; gap: 10px; }
+    .provider-icon {
+      width: 40px; height: 40px;
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+      flex-shrink: 0;
+    }
+    .provider-name { font-size: 0.92rem; font-weight: 700; color: var(--text-1); }
+    .provider-region { font-size: 0.72rem; color: var(--text-3); margin-top: 2px; }
+
+    .health-score-ring {
+      position: relative;
+      width: 52px; height: 52px;
+      flex-shrink: 0;
+    }
+    .health-score-ring svg { width: 52px; height: 52px; transform: rotate(-90deg); }
+    .health-score-ring .score-text {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.72rem; font-weight: 800;
+      color: var(--text-1);
+      transform: rotate(0deg);
+    }
+
+    .provider-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .pmetric-label { font-size: 0.65rem; color: var(--text-3); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    .pmetric-value { font-size: 0.9rem; font-weight: 700; color: var(--text-1); margin-top: 2px; font-family: var(--font-mono); }
+
+    .provider-caps {
+      display: flex; flex-wrap: wrap; gap: 5px;
+      margin-bottom: 16px;
+    }
+    .cap-tag {
+      padding: 2px 8px;
+      background: var(--blue-bg);
+      border: 1px solid rgba(59,130,246,0.2);
+      border-radius: 4px;
+      font-size: 0.63rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .provider-actions { display: flex; gap: 8px; }
+
+    /* ═══════════════════════════════════════════════════════
+       PROGRESS / GAUGE
+    ═══════════════════════════════════════════════════════ */
+    .progress-bar {
+      width: 100%;
+      height: 6px;
+      background: rgba(255,255,255,0.06);
+      border-radius: 3px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 3px;
+      transition: width 1s cubic-bezier(0.4,0,0.2,1);
+    }
+    .progress-fill.blue   { background: linear-gradient(90deg, var(--accent), #60a5fa); }
+    .progress-fill.green  { background: linear-gradient(90deg, var(--green), #34d399); }
+    .progress-fill.yellow { background: linear-gradient(90deg, var(--yellow), #fbbf24); }
+    .progress-fill.red    { background: linear-gradient(90deg, var(--red), #f87171); }
+    .progress-fill.purple { background: linear-gradient(90deg, var(--accent-2), #a78bfa); }
+
+    .gauge-wrap { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .gauge-label { width: 120px; font-size: 0.8rem; color: var(--text-2); font-weight: 500; flex-shrink: 0; }
+    .gauge-pct { width: 45px; text-align: right; font-size: 0.8rem; font-family: var(--font-mono); font-weight: 700; flex-shrink: 0; }
+    .gauge-progress { flex: 1; }
+
+    /* ═══════════════════════════════════════════════════════
+       CIRCUIT BREAKER VISUALIZATION
+    ═══════════════════════════════════════════════════════ */
+    .cb-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .cb-card {
+      background: var(--bg-card-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      transition: all 0.2s;
+    }
+    .cb-card.state-closed { border-left: 3px solid var(--green); }
+    .cb-card.state-open   { border-left: 3px solid var(--red); animation: cb-open-pulse 2s infinite; }
+    .cb-card.state-half-open { border-left: 3px solid var(--yellow); }
+    @keyframes cb-open-pulse {
+      0%,100% { box-shadow: none; }
+      50% { box-shadow: 0 0 16px rgba(239,68,68,0.3); }
+    }
+    .cb-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .cb-name { font-size: 0.82rem; font-weight: 700; color: var(--text-1); }
+    .cb-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .cb-stat { }
+    .cb-stat-label { font-size: 0.65rem; color: var(--text-3); font-weight: 600; text-transform: uppercase; }
+    .cb-stat-val { font-size: 0.88rem; font-weight: 700; font-family: var(--font-mono); color: var(--text-1); }
+    .cb-actions { display: flex; gap: 6px; margin-top: 12px; }
+
+    /* ═══════════════════════════════════════════════════════
+       BUDGET TABLE
+    ═══════════════════════════════════════════════════════ */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      padding: 10px 14px;
+      text-align: left;
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 12px 14px;
+      font-size: 0.82rem;
+      color: var(--text-1);
+      border-bottom: 1px solid rgba(30,45,64,0.5);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    .mono { font-family: var(--font-mono); }
+
+    /* ═══════════════════════════════════════════════════════
+       CHART AREA (Canvas-based)
+    ═══════════════════════════════════════════════════════ */
+    .chart-container {
+      position: relative;
+      width: 100%;
+      height: 200px;
+    }
+    canvas.chart { width: 100%; height: 100%; }
+
+    /* ═══════════════════════════════════════════════════════
+       ROUTING FLOW DIAGRAM
+    ═══════════════════════════════════════════════════════ */
+    .flow-diagram {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+      padding: 24px;
+      flex-wrap: wrap;
+    }
+    .flow-step {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .flow-node {
+      width: 80px; height: 80px;
+      border-radius: 50%;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 4px;
+      font-size: 0.65rem;
+      font-weight: 700;
+      text-align: center;
+      border: 2px solid;
+      transition: all 0.3s;
+      cursor: default;
+    }
+    .flow-node:hover { transform: scale(1.08); }
+    .flow-node .node-icon { font-size: 1.5rem; }
+    .flow-node-label { font-size: 0.7rem; color: var(--text-2); font-weight: 600; max-width: 90px; text-align: center; }
+
+    .flow-node.cache   { background: rgba(6,182,212,0.1);  border-color: var(--accent-3); color: var(--accent-3); }
+    .flow-node.budget  { background: rgba(245,158,11,0.1); border-color: var(--yellow);   color: var(--yellow); }
+    .flow-node.selector{ background: rgba(59,130,246,0.1); border-color: var(--accent);   color: var(--accent); }
+    .flow-node.circuit { background: rgba(239,68,68,0.1);  border-color: var(--red);      color: var(--red); }
+    .flow-node.provider{ background: rgba(16,185,129,0.1); border-color: var(--green);    color: var(--green); }
+    .flow-node.fallback{ background: rgba(139,92,246,0.1); border-color: var(--accent-2); color: var(--accent-2); }
+
+    .flow-arrow {
+      display: flex; align-items: center;
+      margin: 0 -4px;
+      padding-bottom: 24px;
+    }
+    .flow-arrow svg { width: 40px; color: var(--text-3); }
+
+    /* ═══════════════════════════════════════════════════════
+       EVENTS LOG
+    ═══════════════════════════════════════════════════════ */
+    .events-log {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      max-height: 340px;
+      overflow-y: auto;
+    }
+    .event-row {
+      display: grid;
+      grid-template-columns: 90px 120px 1fr 90px 90px;
+      gap: 12px;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      transition: background 0.15s;
+      align-items: center;
+    }
+    .event-row:hover { background: rgba(255,255,255,0.04); }
+    .event-time { color: var(--text-3); }
+    .event-provider { color: var(--accent); font-weight: 600; }
+    .event-strategy { color: var(--text-2); }
+    .event-tokens { color: var(--accent-3); }
+    .event-cost { color: var(--yellow); }
+    .events-log::-webkit-scrollbar { width: 4px; }
+    .events-log::-webkit-scrollbar-track { background: transparent; }
+    .events-log::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    /* ═══════════════════════════════════════════════════════
+       ROUTE SIMULATOR
+    ═══════════════════════════════════════════════════════ */
+    .simulator {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 24px;
+    }
+    @media (max-width: 900px) { .simulator { grid-template-columns: 1fr; } }
+
+    .form-group { margin-bottom: 16px; }
+    .form-label { display: block; font-size: 0.78rem; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+    .form-control {
+      width: 100%;
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 0.85rem;
+      color: var(--text-1);
+      font-family: inherit;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .form-control:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(59,130,246,0.15);
+    }
+    textarea.form-control { resize: vertical; min-height: 100px; font-family: var(--font-mono); }
+    select.form-control option { background: var(--bg-deep); }
+
+    .result-box {
+      background: var(--bg-deep);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: var(--text-2);
+      min-height: 200px;
+      max-height: 400px;
+      overflow-y: auto;
+      transition: all 0.3s;
+    }
+    .result-box.has-result { border-color: var(--green); color: var(--text-1); }
+    .result-box.has-error { border-color: var(--red); color: var(--red); }
+
+    /* ═══════════════════════════════════════════════════════
+       COST GOVERNANCE
+    ═══════════════════════════════════════════════════════ */
+    .cost-treemap {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      height: 160px;
+    }
+    .treemap-cell {
+      border-radius: var(--radius-sm);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 4px;
+      padding: 8px;
+      transition: all 0.2s;
+      cursor: default;
+    }
+    .treemap-cell:hover { filter: brightness(1.2); transform: scale(1.02); }
+    .treemap-name { font-size: 0.65rem; font-weight: 700; text-align: center; }
+    .treemap-cost { font-size: 0.72rem; font-family: var(--font-mono); font-weight: 700; }
+
+    /* ═══════════════════════════════════════════════════════
+       SPARKLINE (mini chart in card)
+    ═══════════════════════════════════════════════════════ */
+    .sparkline-container {
+      height: 40px;
+      margin-top: 8px;
+    }
+    .sparkline-svg { width: 100%; height: 100%; overflow: visible; }
+
+    /* ═══════════════════════════════════════════════════════
+       FALLBACK CHAIN VISUALIZATION
+    ═══════════════════════════════════════════════════════ */
+    .chain-list { display: flex; flex-direction: column; gap: 8px; }
+    .chain-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--bg-card-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      transition: all 0.2s;
+    }
+    .chain-item:hover { border-color: var(--border-light); }
+    .chain-index {
+      width: 24px; height: 24px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.7rem;
+      font-weight: 800;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .chain-name { font-size: 0.85rem; font-weight: 600; flex: 1; }
+    .chain-tier { font-size: 0.72rem; color: var(--text-2); }
+
+    /* ═══════════════════════════════════════════════════════
+       ANIMATIONS
+    ═══════════════════════════════════════════════════════ */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .fade-in { animation: fadeIn 0.35s ease both; }
+
+    @keyframes shimmer {
+      0%   { background-position: -400px 0; }
+      100% { background-position: 400px 0; }
+    }
+    .shimmer {
+      background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.05) 50%, transparent 100%);
+      background-size: 400px 100%;
+      animation: shimmer 1.5s infinite;
+    }
+
+    /* ═══════════════════════════════════════════════════════
+       TOOLTIP
+    ═══════════════════════════════════════════════════════ */
+    [data-tooltip] { position: relative; }
+    [data-tooltip]::after {
+      content: attr(data-tooltip);
+      position: absolute;
+      bottom: calc(100% + 8px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0f172a;
+      border: 1px solid var(--border-light);
+      color: var(--text-1);
+      font-size: 0.72rem;
+      padding: 5px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s;
+      z-index: 1000;
+    }
+    [data-tooltip]:hover::after { opacity: 1; }
+
+    /* ═══════════════════════════════════════════════════════
+       NOTIFICATIONS
+    ═══════════════════════════════════════════════════════ */
+    .notification-stack {
+      position: fixed;
+      bottom: 24px; right: 24px;
+      display: flex; flex-direction: column-reverse;
+      gap: 10px;
+      z-index: 1000;
+    }
+    .notification {
+      padding: 12px 18px;
+      border-radius: var(--radius);
+      font-size: 0.8rem;
+      font-weight: 600;
+      display: flex; align-items: center; gap: 10px;
+      min-width: 260px;
+      box-shadow: var(--shadow-card);
+      animation: slideIn 0.3s ease;
+      border: 1px solid;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(40px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .notification.success { background: rgba(16,185,129,0.15); border-color: rgba(16,185,129,0.35); color: var(--green); }
+    .notification.error   { background: rgba(239,68,68,0.15);  border-color: rgba(239,68,68,0.35);  color: var(--red); }
+    .notification.info    { background: rgba(59,130,246,0.15); border-color: rgba(59,130,246,0.35); color: var(--accent); }
+    .notification.warning { background: rgba(245,158,11,0.15); border-color: rgba(245,158,11,0.35); color: var(--yellow); }
+  </style>
+</head>
+<body>
+
+<!-- ═══ HEADER ═══════════════════════════════════════════════════════════ -->
+<header class="header">
+  <div class="header-brand">
+    <div class="header-logo">🛸</div>
+    <div>
+      <div class="header-title">AI Router Pro</div>
+      <div class="header-subtitle">Enterprise Infrastructure Routing Engine</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="live-indicator">
+      <div class="live-dot"></div>
+      LIVE
+    </div>
+    <div class="header-clock" id="clock">00:00:00</div>
+  </div>
+</header>
+
+<div class="app">
+  <!-- ═══ NAV TABS ═══════════════════════════════════════════════════════ -->
+  <div class="nav-tabs">
+    <div class="nav-tab active" data-tab="overview" onclick="switchTab('overview')">📊 Overview</div>
+    <div class="nav-tab" data-tab="providers" onclick="switchTab('providers')">🌐 Providers</div>
+    <div class="nav-tab" data-tab="circuit-breakers" onclick="switchTab('circuit-breakers')">⚡ Circuit Breakers</div>
+    <div class="nav-tab" data-tab="routing-flow" onclick="switchTab('routing-flow')">🔀 Routing Flow</div>
+    <div class="nav-tab" data-tab="cost-governance" onclick="switchTab('cost-governance')">💰 Cost Governance</div>
+    <div class="nav-tab" data-tab="telemetry" onclick="switchTab('telemetry')">📡 Telemetry</div>
+    <div class="nav-tab" data-tab="simulator" onclick="switchTab('simulator')">🧪 Simulator</div>
+  </div>
+
+  <div class="content-area">
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: OVERVIEW
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page active fade-in" id="page-overview">
+      <div class="stats-row">
+        <div class="stat-card blue">
+          <div class="stat-label">Total Requests Routed</div>
+          <div class="stat-value blue" id="stat-total-requests">47,291</div>
+          <div class="stat-delta"><span class="up">↑ 12%</span> vs last hour</div>
+          <div class="sparkline-container"><canvas id="spark-requests"></canvas></div>
+        </div>
+        <div class="stat-card green">
+          <div class="stat-label">Cache Hit Rate</div>
+          <div class="stat-value green" id="stat-cache-hit">34.7%</div>
+          <div class="stat-delta"><span class="up">↑ 8%</span> vs last hour</div>
+          <div class="sparkline-container"><canvas id="spark-cache"></canvas></div>
+        </div>
+        <div class="stat-card purple">
+          <div class="stat-label">Avg Routing Latency</div>
+          <div class="stat-value purple" id="stat-avg-latency">2.1ms</div>
+          <div class="stat-delta"><span class="down">↓ 15%</span> improvement</div>
+          <div class="sparkline-container"><canvas id="spark-latency"></canvas></div>
+        </div>
+        <div class="stat-card cyan">
+          <div class="stat-label">Cost Saved (Cache)</div>
+          <div class="stat-value cyan" id="stat-cost-saved">$847</div>
+          <div class="stat-delta"><span class="up">↑ 23%</span> this month</div>
+          <div class="sparkline-container"><canvas id="spark-cost-saved"></canvas></div>
+        </div>
+        <div class="stat-card orange">
+          <div class="stat-label">Active Providers</div>
+          <div class="stat-value orange" id="stat-active-providers">9/9</div>
+          <div class="stat-delta">All circuits <span class="up">CLOSED</span></div>
+          <div class="sparkline-container"><canvas id="spark-providers"></canvas></div>
+        </div>
+        <div class="stat-card red">
+          <div class="stat-label">Error Rate</div>
+          <div class="stat-value red" id="stat-error-rate">0.12%</div>
+          <div class="stat-delta"><span class="up">↓ 40%</span> vs baseline</div>
+          <div class="sparkline-container"><canvas id="spark-errors"></canvas></div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Routing Strategy Distribution -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">🎯</span> Routing Strategy Distribution</div>
+          </div>
+          <div class="panel-body">
+            <div class="gauge-wrap">
+              <div class="gauge-label">Hybrid</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill blue" style="width:42%"></div></div></div>
+              <div class="gauge-pct mono">42%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Cost Optimized</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill green" style="width:28%"></div></div></div>
+              <div class="gauge-pct mono">28%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Latency Optimized</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill purple" style="width:15%"></div></div></div>
+              <div class="gauge-pct mono">15%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Failover</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill yellow" style="width:8%"></div></div></div>
+              <div class="gauge-pct mono">8%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Quality Optimized</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill red" style="width:7%"></div></div></div>
+              <div class="gauge-pct mono">7%</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Provider Load Distribution -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">⚖️</span> Provider Load Distribution</div>
+          </div>
+          <div class="panel-body">
+            <div class="gauge-wrap">
+              <div class="gauge-label">GPT-4o</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill blue" id="load-gpt4o" style="width:31%"></div></div></div>
+              <div class="gauge-pct mono" id="load-gpt4o-pct">31%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Claude Sonnet</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill purple" id="load-claude" style="width:22%"></div></div></div>
+              <div class="gauge-pct mono" id="load-claude-pct">22%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Gemini Flash</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill green" id="load-gemini-flash" style="width:19%"></div></div></div>
+              <div class="gauge-pct mono" id="load-gemini-pct">19%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">GPT-4o Mini</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill cyan" id="load-gpt4o-mini" style="width:14%"></div></div></div>
+              <div class="gauge-pct mono" id="load-mini-pct">14%</div>
+            </div>
+            <div class="gauge-wrap">
+              <div class="gauge-label">Others</div>
+              <div class="gauge-progress"><div class="progress-bar"><div class="progress-fill yellow" id="load-others" style="width:14%"></div></div></div>
+              <div class="gauge-pct mono">14%</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Request Throughput Chart -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">📈</span> Live Request Throughput (requests/min)</div>
+          <div class="panel-actions">
+            <span class="badge badge-green">LIVE</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="chart-container">
+            <canvas id="throughput-chart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Recent Routing Events -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🗒️</span> Recent Routing Events</div>
+          <div class="panel-actions">
+            <button class="btn btn-ghost btn-sm" onclick="clearEvents()">Clear</button>
+          </div>
+        </div>
+        <div class="panel-body" style="padding:0">
+          <div style="padding: 10px 12px; border-bottom: 1px solid var(--border); display:grid; grid-template-columns: 90px 120px 1fr 90px 90px; gap:12px;">
+            <th style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Time</th>
+            <th style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Provider</th>
+            <th style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Strategy</th>
+            <th style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Tokens</th>
+            <th style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase; letter-spacing:0.06em;">Cost</th>
+          </div>
+          <div class="events-log" id="events-log">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: PROVIDERS
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-providers">
+      <div class="provider-grid" id="provider-grid">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: CIRCUIT BREAKERS
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-circuit-breakers">
+      <div class="stats-row" style="grid-template-columns: repeat(4, 1fr)">
+        <div class="stat-card green">
+          <div class="stat-label">Closed Circuits</div>
+          <div class="stat-value green" id="cb-closed-count">9</div>
+          <div class="stat-delta">Normal operation</div>
+        </div>
+        <div class="stat-card yellow">
+          <div class="stat-label">Half-Open</div>
+          <div class="stat-value yellow" id="cb-half-count">0</div>
+          <div class="stat-delta">Probing recovery</div>
+        </div>
+        <div class="stat-card red">
+          <div class="stat-label">Open Circuits</div>
+          <div class="stat-value red" id="cb-open-count">0</div>
+          <div class="stat-delta">Failing fast</div>
+        </div>
+        <div class="stat-card purple">
+          <div class="stat-label">Total Trips Today</div>
+          <div class="stat-value purple" id="cb-trips-today">3</div>
+          <div class="stat-delta">All recovered</div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">⚡</span> Circuit Breaker Configuration</div>
+        </div>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div>
+              <div class="pmetric-label">Failure Threshold</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--accent)">5 failures</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">before circuit trips</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Failure Rate Threshold</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--yellow)">50%</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">rolling window trigger</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Open Duration</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--red)">30s</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">with exponential backoff</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Window Size</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--green)">20 reqs</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">sliding failure window</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Probe Count (Half-Open)</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--accent-3)">3 probes</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">to confirm recovery</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Max Open Duration</div>
+              <div class="pmetric-value" style="font-size:1.4rem; color:var(--accent-2)">5 min</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px">exponential backoff cap</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🔌</span> Per-Provider Circuit Status</div>
+          <div class="panel-actions">
+            <button class="btn btn-ghost btn-sm" onclick="resetAllCircuits()">Reset All</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="cb-grid" id="cb-grid"><!-- Populated by JS --></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: ROUTING FLOW
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-routing-flow">
+      <div class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🔀</span> Routing Decision Pipeline</div>
+        </div>
+        <div class="panel-body" style="padding: 0;">
+          <div class="flow-diagram">
+            <div class="flow-step">
+              <div class="flow-node cache" data-tooltip="Checks L1 LRU + L2 Redis for exact cache match">
+                <div class="node-icon">🗄️</div>
+                CACHE
+              </div>
+              <div class="flow-node-label">Inference Cache Check</div>
+            </div>
+            <div class="flow-arrow">
+              <svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="0" y1="8" x2="32" y2="8"/>
+                <polyline points="24,2 32,8 24,14"/>
+              </svg>
+            </div>
+            <div class="flow-step">
+              <div class="flow-node budget" data-tooltip="Enforces per-user/org token and cost budgets">
+                <div class="node-icon">💰</div>
+                BUDGET
+              </div>
+              <div class="flow-node-label">Token Budget Check</div>
+            </div>
+            <div class="flow-arrow">
+              <svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="0" y1="8" x2="32" y2="8"/>
+                <polyline points="24,2 32,8 24,14"/>
+              </svg>
+            </div>
+            <div class="flow-step">
+              <div class="flow-node selector" data-tooltip="Filters by capabilities, cost, latency SLAs">
+                <div class="node-icon">🎯</div>
+                SELECT
+              </div>
+              <div class="flow-node-label">Capability & Strategy Selection</div>
+            </div>
+            <div class="flow-arrow">
+              <svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="0" y1="8" x2="32" y2="8"/>
+                <polyline points="24,2 32,8 24,14"/>
+              </svg>
+            </div>
+            <div class="flow-step">
+              <div class="flow-node circuit" data-tooltip="Blocks providers with OPEN circuit breakers">
+                <div class="node-icon">⚡</div>
+                CIRCUIT
+              </div>
+              <div class="flow-node-label">Circuit Breaker Gate</div>
+            </div>
+            <div class="flow-arrow">
+              <svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="0" y1="8" x2="32" y2="8"/>
+                <polyline points="24,2 32,8 24,14"/>
+              </svg>
+            </div>
+            <div class="flow-step">
+              <div class="flow-node provider" data-tooltip="Selected primary provider handles the request">
+                <div class="node-icon">🌐</div>
+                PROVIDER
+              </div>
+              <div class="flow-node-label">Primary Provider</div>
+            </div>
+            <div class="flow-arrow">
+              <svg viewBox="0 0 40 16" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="0" y1="8" x2="32" y2="8"/>
+                <polyline points="24,2 32,8 24,14"/>
+              </svg>
+            </div>
+            <div class="flow-step">
+              <div class="flow-node fallback" data-tooltip="Ordered fallback chain for automatic failover">
+                <div class="node-icon">🔄</div>
+                FALLBACK
+              </div>
+              <div class="flow-node-label">Fallback Chain</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Fallback Chains -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">🔗</span> Premium Fallback Chain</div>
+          </div>
+          <div class="panel-body">
+            <div class="chain-list" id="chain-premium">
+              <!-- Populated by JS -->
+            </div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">⚡</span> Speed Fallback Chain</div>
+          </div>
+          <div class="panel-body">
+            <div class="chain-list" id="chain-speed"><!-- Populated by JS --></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Optimization Algorithms -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🧠</span> Routing Optimization Algorithms</div>
+        </div>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">⚖️</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">Hybrid Scoring</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Composite score: 35% health + 25% latency + 25% cost + 15% capability coverage. Normalized to [0,1] for fair comparison.
+              </div>
+              <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:4px;">
+                <span class="badge badge-blue">Health 35%</span>
+                <span class="badge badge-green">Latency 25%</span>
+                <span class="badge badge-yellow">Cost 25%</span>
+                <span class="badge badge-purple">Capability 15%</span>
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">📊</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">EMA Health Scoring</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Provider health uses Exponential Moving Average (α=0.1) to smooth transient failures. Prevents flip-flopping on brief blips.
+              </div>
+              <div style="margin-top:10px; font-size:0.75rem; font-family:var(--font-mono); color:var(--accent-3); background:var(--bg-deep); padding:8px; border-radius:4px;">
+                score = 0.6×success + 0.4×latency_score
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">🔁</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">Weighted Round-Robin</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Provider weight (0.5–1.0) controls selection frequency. Adjustable per-provider to shift load without full disabling.
+              </div>
+              <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:4px;">
+                <span class="badge badge-green">Load Balanced</span>
+                <span class="badge badge-blue">Tier Aware</span>
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">💸</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">Cost Optimization</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Routes to lowest-cost provider satisfying all capability, SLA, and circuit breaker constraints. Prevents over-spending on simple tasks.
+              </div>
+              <div style="margin-top:10px; font-size:0.75rem; font-family:var(--font-mono); color:var(--yellow); background:var(--bg-deep); padding:8px; border-radius:4px;">
+                score = 1 / max(cost, 0.0001)
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">🚀</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">Latency Optimization</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Selects provider with lowest P50 latency from SLA profile. Filters out providers exceeding max_latency_ms SLA constraint.
+              </div>
+              <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:4px;">
+                <span class="badge badge-blue">Groq first</span>
+                <span class="badge badge-green">Gemini Flash</span>
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:1.8rem; margin-bottom:8px;">🛡️</div>
+              <div style="font-size:0.88rem; font-weight:700; margin-bottom:6px;">Capability Filtering</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.5;">
+                Hard filters providers by required capabilities (function calling, image understanding, long context, etc.) before scoring.
+              </div>
+              <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:4px;">
+                <span class="badge badge-purple">14 Capabilities</span>
+                <span class="badge badge-blue">Hard Filter</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: COST GOVERNANCE
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-cost-governance">
+      <div class="stats-row">
+        <div class="stat-card green">
+          <div class="stat-label">Total Spend Today</div>
+          <div class="stat-value green">$127.43</div>
+          <div class="stat-delta">Daily limit: <span style="color:var(--yellow)">$500</span></div>
+        </div>
+        <div class="stat-card blue">
+          <div class="stat-label">Monthly Spend</div>
+          <div class="stat-value blue">$2,847</div>
+          <div class="stat-delta">Monthly limit: <span style="color:var(--yellow)">$10,000</span></div>
+        </div>
+        <div class="stat-card purple">
+          <div class="stat-label">Cache Savings Today</div>
+          <div class="stat-value purple">$34.21</div>
+          <div class="stat-delta"><span class="up">21%</span> of gross spend saved</div>
+        </div>
+        <div class="stat-card cyan">
+          <div class="stat-label">Avg Cost per Request</div>
+          <div class="stat-value cyan">$0.0027</div>
+          <div class="stat-delta">Hybrid routing optimized</div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Cost by Provider Treemap -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">🗺️</span> Cost by Provider (Today)</div>
+          </div>
+          <div class="panel-body">
+            <div class="cost-treemap" id="cost-treemap"><!-- Populated by JS --></div>
+            <div style="margin-top:16px; font-size:0.75rem; color:var(--text-3); text-align:center;">
+              Hover for details • Cell size proportional to spend
+            </div>
+          </div>
+        </div>
+
+        <!-- Budget Utilization -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">📊</span> Budget Utilization</div>
+          </div>
+          <div class="panel-body">
+            <div style="margin-bottom:20px;">
+              <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                <div>
+                  <div style="font-size:0.78rem; font-weight:700;">Daily Budget</div>
+                  <div style="font-size:0.72rem; color:var(--text-3);">$127 / $500</div>
+                </div>
+                <div style="font-size:0.78rem; color:var(--green); font-weight:700;">25.5%</div>
+              </div>
+              <div class="progress-bar" style="height:10px;"><div class="progress-fill green" style="width:25.5%"></div></div>
+            </div>
+            <div style="margin-bottom:20px;">
+              <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                <div>
+                  <div style="font-size:0.78rem; font-weight:700;">Monthly Budget</div>
+                  <div style="font-size:0.72rem; color:var(--text-3);">$2,847 / $10,000</div>
+                </div>
+                <div style="font-size:0.78rem; color:var(--accent); font-weight:700;">28.5%</div>
+              </div>
+              <div class="progress-bar" style="height:10px;"><div class="progress-fill blue" style="width:28.5%"></div></div>
+            </div>
+            <div style="margin-bottom:20px;">
+              <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                <div>
+                  <div style="font-size:0.78rem; font-weight:700;">Hourly Token Quota</div>
+                  <div style="font-size:0.72rem; color:var(--text-3);">6.2M / 10M tokens</div>
+                </div>
+                <div style="font-size:0.78rem; color:var(--yellow); font-weight:700;">62%</div>
+              </div>
+              <div class="progress-bar" style="height:10px;"><div class="progress-fill yellow" style="width:62%"></div></div>
+            </div>
+            <div>
+              <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                <div>
+                  <div style="font-size:0.78rem; font-weight:700;">User Default Budget</div>
+                  <div style="font-size:0.72rem; color:var(--text-3);">Daily: 1M tokens</div>
+                </div>
+                <div style="font-size:0.78rem; color:var(--green); font-weight:700;">Per user</div>
+              </div>
+              <div class="progress-bar" style="height:10px;"><div class="progress-fill green" style="width:100%"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cost Breakdown Table -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">📋</span> Cost Breakdown by Provider</div>
+        </div>
+        <div class="panel-body" style="padding:0">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>Tier</th>
+                  <th>Requests</th>
+                  <th>Input Tokens</th>
+                  <th>Output Tokens</th>
+                  <th>Input Cost/MTok</th>
+                  <th>Output Cost/MTok</th>
+                  <th>Total Cost</th>
+                  <th>% of Spend</th>
+                </tr>
+              </thead>
+              <tbody id="cost-table-body"><!-- Populated by JS --></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cost Governance Policies -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">📜</span> Governance Policies</div>
+        </div>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:8px; color:var(--green);">✅ Global Hard Limits</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.8;">
+                • Hourly: 10M tokens<br>
+                • Daily: 100M tokens / $500<br>
+                • Monthly: 2B tokens / $10,000<br>
+                <em style="color:var(--text-3);">Requests blocked at limit</em>
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:8px; color:var(--yellow);">⚠️ Soft Limit Alerts</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.8;">
+                • Triggered at 80% of limits<br>
+                • Email alerts + dashboard badge<br>
+                • Requests allowed but logged<br>
+                <em style="color:var(--text-3);">Warn without blocking</em>
+              </div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius);">
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:8px; color:var(--accent);">💰 Per-Request Cap</div>
+              <div style="font-size:0.75rem; color:var(--text-2); line-height:1.8;">
+                • max_cost_usd per request<br>
+                • Filters out expensive providers<br>
+                • Routes to cheapest qualified<br>
+                <em style="color:var(--text-3);">Inline cost enforcement</em>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: TELEMETRY
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-telemetry">
+      <div class="grid-2">
+        <!-- Latency Histogram -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">⏱️</span> End-to-End Latency Distribution</div>
+          </div>
+          <div class="panel-body">
+            <div class="chart-container" style="height:180px;">
+              <canvas id="latency-chart"></canvas>
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-top:16px;">
+              <div style="text-align:center;">
+                <div style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase;">P50</div>
+                <div style="font-size:1.4rem; font-weight:800; color:var(--green); font-family:var(--font-mono);" id="lat-p50">820ms</div>
+              </div>
+              <div style="text-align:center;">
+                <div style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase;">P90</div>
+                <div style="font-size:1.4rem; font-weight:800; color:var(--yellow); font-family:var(--font-mono);" id="lat-p90">2100ms</div>
+              </div>
+              <div style="text-align:center;">
+                <div style="font-size:0.65rem; color:var(--text-3); font-weight:700; text-transform:uppercase;">P99</div>
+                <div style="font-size:1.4rem; font-weight:800; color:var(--red); font-family:var(--font-mono);" id="lat-p99">4800ms</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Error Rate Chart -->
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-title"><span class="icon">🚨</span> Error Rate by Provider</div>
+          </div>
+          <div class="panel-body">
+            <div id="error-rates"><!-- Populated by JS --></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Provider Metrics Table -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">📊</span> Provider Performance Metrics</div>
+          <div class="panel-actions">
+            <button class="btn btn-ghost btn-sm" onclick="exportTelemetry()">Export JSONL</button>
+          </div>
+        </div>
+        <div class="panel-body" style="padding:0">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Provider</th>
+                  <th>Requests</th>
+                  <th>Success Rate</th>
+                  <th>Avg Latency</th>
+                  <th>P99 Latency</th>
+                  <th>RPM</th>
+                  <th>Cache Hits</th>
+                  <th>Total Cost</th>
+                  <th>Health</th>
+                </tr>
+              </thead>
+              <tbody id="metrics-table"><!-- Populated by JS --></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cache Performance -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🗄️</span> Inference Cache Performance</div>
+        </div>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div>
+              <div class="pmetric-label">L1 Cache Size</div>
+              <div class="pmetric-value" style="font-size:1.3rem; color:var(--accent);" id="cache-l1-size">847 / 2,000</div>
+              <div class="progress-bar" style="margin-top:8px;"><div class="progress-fill blue" id="cache-l1-bar" style="width:42%"></div></div>
+            </div>
+            <div>
+              <div class="pmetric-label">L1 Hit Rate</div>
+              <div class="pmetric-value" style="font-size:1.3rem; color:var(--green);" id="cache-l1-hits">34.7%</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px;">16,410 hits / 47,291 total</div>
+            </div>
+            <div>
+              <div class="pmetric-label">L2 Redis</div>
+              <div class="pmetric-value" style="font-size:1.3rem; color:var(--accent-3);" id="cache-l2-status">Connected</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px;">Fallback for L1 misses</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Total Tokens Saved</div>
+              <div class="pmetric-value" style="font-size:1.3rem; color:var(--purple);" id="cache-tokens-saved">312M</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px;">via cache hits</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Cost Saved</div>
+              <div class="pmetric-value" style="font-size:1.3rem; color:var(--yellow);" id="cache-cost-saved">$847</div>
+              <div style="font-size:0.72rem; color:var(--text-3); margin-top:4px;">this month</div>
+            </div>
+            <div>
+              <div class="pmetric-label">Actions</div>
+              <div style="margin-top:8px; display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-ghost btn-sm" onclick="notify('Cache stats refreshed', 'info')">Refresh</button>
+                <button class="btn btn-danger btn-sm" onclick="flushCache()">Flush Cache</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════════════
+         PAGE: SIMULATOR
+    ═══════════════════════════════════════════════════════════════════════ -->
+    <div class="page fade-in" id="page-simulator">
+      <div class="panel" style="margin-bottom:20px;">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🧪</span> Routing Request Simulator</div>
+          <div class="panel-actions">
+            <span class="badge badge-blue">Demo Mode</span>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="simulator">
+            <div>
+              <div class="form-group">
+                <label class="form-label">Routing Strategy</label>
+                <select class="form-control" id="sim-strategy">
+                  <option value="hybrid">Hybrid (Recommended)</option>
+                  <option value="cost_optimized">Cost Optimized</option>
+                  <option value="latency_optimized">Latency Optimized</option>
+                  <option value="quality_optimized">Quality Optimized</option>
+                  <option value="health_weighted">Health Weighted</option>
+                  <option value="round_robin">Round Robin</option>
+                  <option value="failover">Failover Chain</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Required Capabilities</label>
+                <select class="form-control" id="sim-capabilities" multiple style="height:120px;">
+                  <option value="text_generation" selected>Text Generation</option>
+                  <option value="chat" selected>Chat</option>
+                  <option value="code_generation">Code Generation</option>
+                  <option value="function_calling">Function Calling</option>
+                  <option value="image_understanding">Image Understanding</option>
+                  <option value="long_context">Long Context (&gt;32k)</option>
+                  <option value="reasoning">Reasoning</option>
+                  <option value="streaming">Streaming</option>
+                  <option value="json_mode">JSON Mode</option>
+                </select>
+                <div style="font-size:0.7rem; color:var(--text-3); margin-top:4px;">Hold Ctrl/Cmd to multi-select</div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Max Cost per Request (USD)</label>
+                <input type="number" class="form-control" id="sim-max-cost" step="0.01" min="0" placeholder="No limit" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Max Latency SLA (ms)</label>
+                <input type="number" class="form-control" id="sim-max-latency" step="100" min="100" placeholder="No limit" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Temperature</label>
+                <input type="number" class="form-control" id="sim-temperature" step="0.1" min="0" max="2" value="0.0" />
+                <div style="font-size:0.7rem; color:var(--text-3); margin-top:4px;">0.0 enables inference caching</div>
+              </div>
+              <div class="form-group">
+                <label class="form-label">Prompt (simulated)</label>
+                <textarea class="form-control" id="sim-prompt" placeholder="Enter your prompt here...">Summarize the benefits of enterprise AI routing infrastructure in 3 bullet points.</textarea>
+              </div>
+              <button class="btn btn-primary" onclick="runSimulation()" style="width:100%;">
+                🚀 Simulate Routing Decision
+              </button>
+            </div>
+            <div>
+              <div style="font-size:0.82rem; font-weight:700; margin-bottom:12px; color:var(--text-2);">Routing Decision Result</div>
+              <div class="result-box" id="sim-result">
+Run a simulation to see the routing decision here.
+
+The engine will evaluate:
+  • Capability matching
+  • Cost optimization
+  • Health scores
+  • Circuit breaker states
+  • Token budgets
+  • Fallback chains
+              </div>
+
+              <div style="margin-top:16px; font-size:0.82rem; font-weight:700; margin-bottom:12px; color:var(--text-2);">
+                Fallback Chain (if primary fails)
+              </div>
+              <div class="chain-list" id="sim-fallback-chain">
+                <div class="chain-item">
+                  <div class="chain-index" style="background:var(--text-3);">—</div>
+                  <div class="chain-name" style="color:var(--text-3);">Run a simulation first</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scenario Presets -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title"><span class="icon">🎭</span> Quick Scenario Presets</div>
+        </div>
+        <div class="panel-body">
+          <div class="grid-3">
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('economy')" onmouseenter="this.style.borderColor='var(--green)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">💵</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Economy Mode</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Cost optimized, max $0.001/req, simple tasks</div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('premium')" onmouseenter="this.style.borderColor='var(--accent)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">👑</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Premium Quality</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Quality optimized, reasoning + function calling</div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('speed')" onmouseenter="this.style.borderColor='var(--accent-3)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">⚡</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Ultra-Low Latency</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Latency optimized, &lt;500ms SLA, Groq first</div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('failover')" onmouseenter="this.style.borderColor='var(--red)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">🛡️</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Resilience Test</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Failover strategy, simulate provider outage</div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('code')" onmouseenter="this.style.borderColor='var(--accent-2)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">💻</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Code Generation</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Code + function calling + JSON mode required</div>
+            </div>
+            <div style="padding:16px; background:var(--bg-card-2); border:1px solid var(--border); border-radius:var(--radius); cursor:pointer; transition:all 0.2s;" onclick="loadPreset('vision')" onmouseenter="this.style.borderColor='var(--yellow)'" onmouseleave="this.style.borderColor='var(--border)'">
+              <div style="font-size:1.5rem; margin-bottom:8px;">👁️</div>
+              <div style="font-size:0.85rem; font-weight:700; margin-bottom:4px;">Vision Task</div>
+              <div style="font-size:0.72rem; color:var(--text-2);">Image understanding required, filters to GPT-4o/Gemini</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /content-area -->
+</div><!-- /app -->
+
+<!-- Notification Stack -->
+<div class="notification-stack" id="notif-stack"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════════
+// DATA MODEL (Simulated)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PROVIDERS = [
+  { id:"openai-gpt4o", name:"GPT-4o", shortName:"GPT-4o", icon:"🤖", tier:"premium",
+    region:"us-east", weight:1.0, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","image_understanding","streaming","json_mode","reasoning","long_context"],
+    costIn:5.00, costOut:15.00, p50:800, p99:4000, avail:0.9995, maxCtx:128000,
+    health:{score:97.2, status:"healthy", successRate:0.994, avgLatency:820, circuitState:"closed", trips:0} },
+
+  { id:"anthropic-claude-sonnet", name:"Claude Sonnet 4.5", shortName:"Claude S.", icon:"🧠", tier:"premium",
+    region:"us-east", weight:1.0, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","reasoning","long_context","streaming","json_mode"],
+    costIn:3.00, costOut:15.00, p50:900, p99:5000, avail:0.999, maxCtx:200000,
+    health:{score:95.1, status:"healthy", successRate:0.988, avgLatency:940, circuitState:"closed", trips:0} },
+
+  { id:"google-gemini-pro", name:"Gemini 2.0 Pro", shortName:"Gemini P.", icon:"✨", tier:"premium",
+    region:"global", weight:0.9, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","image_understanding","reasoning","long_context","streaming","json_mode"],
+    costIn:3.50, costOut:10.50, p50:700, p99:3500, avail:0.9995, maxCtx:1000000,
+    health:{score:98.4, status:"healthy", successRate:0.997, avgLatency:710, circuitState:"closed", trips:0} },
+
+  { id:"openai-gpt4o-mini", name:"GPT-4o Mini", shortName:"GPT Mini", icon:"⚡", tier:"standard",
+    region:"us-east", weight:0.8, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","streaming","json_mode"],
+    costIn:0.15, costOut:0.60, p50:400, p99:2000, avail:0.9995, maxCtx:128000,
+    health:{score:99.1, status:"healthy", successRate:0.999, avgLatency:390, circuitState:"closed", trips:0} },
+
+  { id:"google-gemini-flash", name:"Gemini 2.0 Flash", shortName:"Gemini F.", icon:"💫", tier:"standard",
+    region:"global", weight:0.85, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","streaming","json_mode","image_understanding"],
+    costIn:0.075, costOut:0.30, p50:250, p99:1000, avail:0.9995, maxCtx:1000000,
+    health:{score:98.8, status:"healthy", successRate:0.998, avgLatency:255, circuitState:"closed", trips:0} },
+
+  { id:"anthropic-claude-haiku", name:"Claude Haiku", shortName:"Haiku", icon:"🌸", tier:"economy",
+    region:"us-east", weight:0.7, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","streaming","json_mode"],
+    costIn:0.25, costOut:1.25, p50:300, p99:1500, avail:0.999, maxCtx:200000,
+    health:{score:96.3, status:"healthy", successRate:0.991, avgLatency:310, circuitState:"closed", trips:0} },
+
+  { id:"mistral-large", name:"Mistral Large 2", shortName:"Mistral L.", icon:"🌬️", tier:"standard",
+    region:"eu-west", weight:0.7, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","function_calling","streaming","json_mode"],
+    costIn:3.00, costOut:9.00, p50:600, p99:3000, avail:0.999, maxCtx:128000,
+    health:{score:92.7, status:"healthy", successRate:0.978, avgLatency:620, circuitState:"closed", trips:1} },
+
+  { id:"groq-llama-3", name:"Groq Llama 3.3 70B", shortName:"Groq", icon:"🚀", tier:"edge",
+    region:"us-central", weight:0.6, enabled:true,
+    caps:["text_generation","chat","code_generation","summarization","streaming"],
+    costIn:0.59, costOut:0.79, p50:80, p99:500, avail:0.998, maxCtx:128000,
+    health:{score:93.5, status:"healthy", successRate:0.981, avgLatency:85, circuitState:"closed", trips:2} },
+
+  { id:"cohere-command-r-plus", name:"Cohere Command R+", shortName:"Cohere", icon:"🔬", tier:"standard",
+    region:"global", weight:0.6, enabled:true,
+    caps:["text_generation","chat","summarization","function_calling","streaming","embeddings"],
+    costIn:2.50, costOut:10.00, p50:700, p99:3000, avail:0.999, maxCtx:128000,
+    health:{score:88.4, status:"degraded", successRate:0.962, avgLatency:710, circuitState:"closed", trips:3} },
+];
+
+const FALLBACK_CHAINS = {
+  premium: ["openai-gpt4o", "anthropic-claude-sonnet", "google-gemini-pro", "mistral-large", "openai-gpt4o-mini"],
+  economy: ["google-gemini-flash", "anthropic-claude-haiku", "openai-gpt4o-mini", "groq-llama-3"],
+  speed:   ["groq-llama-3", "google-gemini-flash", "anthropic-claude-haiku", "openai-gpt4o-mini"],
+};
+
+const COST_DATA = [
+  { name:"GPT-4o",     color:"#3b82f6", bg:"rgba(59,130,246,0.15)", requests:14680, inTok:34.2, outTok:8.1, cost:50.23 },
+  { name:"Claude S.",  color:"#8b5cf6", bg:"rgba(139,92,246,0.15)", requests:10400, inTok:28.1, outTok:6.8, cost:31.47 },
+  { name:"Gemini P.",  color:"#06b6d4", bg:"rgba(6,182,212,0.15)",  requests:8970,  inTok:21.4, outTok:5.2, cost:22.11 },
+  { name:"GPT Mini",   color:"#10b981", bg:"rgba(16,185,129,0.15)", requests:6630,  inTok:18.9, outTok:4.3,  cost:4.17 },
+  { name:"Gem Flash",  color:"#22c55e", bg:"rgba(34,197,94,0.15)",  requests:8990,  inTok:23.1, outTok:5.4,  cost:3.08 },
+  { name:"Haiku",      color:"#f59e0b", bg:"rgba(245,158,11,0.15)", requests:5200,  inTok:14.2, outTok:3.1,  cost:4.37 },
+  { name:"Mistral L.", color:"#ef4444", bg:"rgba(239,68,68,0.15)",  requests:2140,  inTok:7.3,  outTok:1.8,  cost:8.04 },
+  { name:"Groq",       color:"#a855f7", bg:"rgba(168,85,247,0.15)", requests:1860,  inTok:4.1,  outTok:0.9,  cost:1.64 },
+  { name:"Cohere",     color:"#14b8a6", bg:"rgba(20,184,166,0.15)", requests:1020,  inTok:3.2,  outTok:0.7,  cost:2.32 },
+];
+
+// ═══════════════════════════════════════════════════════════════════════════
+// UTILITIES
+// ═══════════════════════════════════════════════════════════════════════════
+
+function fmt(n, decimals=2) { return Number(n).toFixed(decimals); }
+function fmtK(n) { return n >= 1000 ? (n/1000).toFixed(1)+"K" : n; }
+function fmtM(n) { return n >= 1e6 ? (n/1e6).toFixed(1)+"M" : fmtK(n); }
+function randRange(a,b) { return a + Math.random()*(b-a); }
+function randInt(a,b)   { return Math.floor(randRange(a,b+1)); }
+
+function getHealthColor(score, status) {
+  if (status==="unhealthy") return "#ef4444";
+  if (status==="degraded")  return "#f59e0b";
+  return "#10b981";
+}
+
+function getTierBadge(tier) {
+  const map = { premium:"badge-blue", standard:"badge-green", economy:"badge-yellow", edge:"badge-purple" };
+  return `<span class="badge ${map[tier]||'badge-gray'}">${tier}</span>`;
+}
+
+function getCircuitBadge(state) {
+  const map = { closed:"badge-green", open:"badge-red", half_open:"badge-yellow" };
+  const label = { closed:"CLOSED", open:"OPEN", half_open:"HALF-OPEN" };
+  return `<span class="badge ${map[state]||'badge-gray'}">${label[state]||state.toUpperCase()}</span>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CLOCK
+// ═══════════════════════════════════════════════════════════════════════════
+function updateClock() {
+  const now = new Date();
+  document.getElementById("clock").textContent =
+    now.toTimeString().split(" ")[0];
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ═══════════════════════════════════════════════════════════════════════════
+// NOTIFICATIONS
+// ═══════════════════════════════════════════════════════════════════════════
+function notify(msg, type="info") {
+  const stack = document.getElementById("notif-stack");
+  const icons = { success:"✅", error:"❌", info:"ℹ️", warning:"⚠️" };
+  const el = document.createElement("div");
+  el.className = `notification ${type}`;
+  el.innerHTML = `<span>${icons[type]||"ℹ️"}</span> ${msg}`;
+  stack.appendChild(el);
+  setTimeout(() => el.remove(), 3500);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TAB NAVIGATION
+// ═══════════════════════════════════════════════════════════════════════════
+function switchTab(tab) {
+  document.querySelectorAll(".nav-tab").forEach(t => t.classList.remove("active"));
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  document.querySelector(`[data-tab="${tab}"]`).classList.add("active");
+  const page = document.getElementById(`page-${tab}`);
+  if (page) { page.classList.add("active"); page.classList.add("fade-in"); }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// HEALTH SCORE RING (SVG)
+// ═══════════════════════════════════════════════════════════════════════════
+function healthRing(score, color) {
+  const r = 21; const circ = 2 * Math.PI * r;
+  const pct = score/100;
+  const dash = circ * pct;
+  return `
+  <div class="health-score-ring">
+    <svg viewBox="0 0 52 52">
+      <circle cx="26" cy="26" r="${r}" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="4"/>
+      <circle cx="26" cy="26" r="${r}" fill="none" stroke="${color}" stroke-width="4"
+        stroke-dasharray="${dash} ${circ}" stroke-linecap="round"/>
+    </svg>
+    <div class="score-text">${Math.round(score)}</div>
+  </div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PROVIDER GRID
+// ═══════════════════════════════════════════════════════════════════════════
+function renderProviders() {
+  const grid = document.getElementById("provider-grid");
+  grid.innerHTML = PROVIDERS.map(p => {
+    const hcolor = getHealthColor(p.health.score, p.health.status);
+    const stateClass = p.health.circuitState === "open" ? "circuit-open" :
+                       p.health.circuitState === "half_open" ? "circuit-half-open" : "";
+    const caps = p.caps.slice(0, 6).map(c => `<span class="cap-tag">${c.replace("_"," ")}</span>`).join("") +
+                 (p.caps.length > 6 ? `<span class="cap-tag">+${p.caps.length-6}</span>` : "");
+    return `
+    <div class="provider-card ${stateClass}">
+      <div class="provider-header">
+        <div class="provider-name-row">
+          <div class="provider-icon" style="background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.2);">${p.icon}</div>
+          <div>
+            <div class="provider-name">${p.name}</div>
+            <div class="provider-region">📍 ${p.region} &nbsp;·&nbsp; ${getTierBadge(p.tier)}</div>
+          </div>
+        </div>
+        ${healthRing(p.health.score, hcolor)}
+      </div>
+      <div class="provider-metrics">
+        <div>
+          <div class="pmetric-label">Success Rate</div>
+          <div class="pmetric-value" style="color:${hcolor}">${fmt(p.health.successRate*100,1)}%</div>
+        </div>
+        <div>
+          <div class="pmetric-label">P50 Latency</div>
+          <div class="pmetric-value">${p.health.avgLatency}ms</div>
+        </div>
+        <div>
+          <div class="pmetric-label">Circuit</div>
+          <div class="pmetric-value" style="font-size:0.72rem;">${getCircuitBadge(p.health.circuitState)}</div>
+        </div>
+        <div>
+          <div class="pmetric-label">Cost In</div>
+          <div class="pmetric-value">$${p.costIn}/M</div>
+        </div>
+        <div>
+          <div class="pmetric-label">Cost Out</div>
+          <div class="pmetric-value">$${p.costOut}/M</div>
+        </div>
+        <div>
+          <div class="pmetric-label">Max Ctx</div>
+          <div class="pmetric-value">${fmtK(p.maxCtx)}</div>
+        </div>
+      </div>
+      <div class="provider-caps">${caps}</div>
+      <div class="provider-actions">
+        <button class="btn btn-ghost btn-sm" onclick="toggleProvider('${p.id}')">
+          ${p.enabled ? "⏸ Disable" : "▶ Enable"}
+        </button>
+        <button class="btn btn-danger btn-sm" onclick="tripCircuit('${p.id}')">⚡ Trip</button>
+        <button class="btn btn-success btn-sm" onclick="resetCircuit('${p.id}')">↺ Reset</button>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CIRCUIT BREAKERS
+// ═══════════════════════════════════════════════════════════════════════════
+function renderCircuitBreakers() {
+  const grid = document.getElementById("cb-grid");
+  const stateColors = { closed:"var(--green)", open:"var(--red)", half_open:"var(--yellow)" };
+  grid.innerHTML = PROVIDERS.map(p => {
+    const cb = p.health;
+    const c = stateColors[cb.circuitState] || "var(--text-3)";
+    return `
+    <div class="cb-card state-${cb.circuitState.replace("_","-")}">
+      <div class="cb-header">
+        <div class="cb-name">${p.icon} ${p.shortName}</div>
+        ${getCircuitBadge(cb.circuitState)}
+      </div>
+      <div class="cb-stats">
+        <div class="cb-stat">
+          <div class="cb-stat-label">Success Rate</div>
+          <div class="cb-stat-val" style="color:${c}">${fmt(cb.successRate*100,1)}%</div>
+        </div>
+        <div class="cb-stat">
+          <div class="cb-stat-label">Total Trips</div>
+          <div class="cb-stat-val">${cb.trips}</div>
+        </div>
+        <div class="cb-stat">
+          <div class="cb-stat-label">Failure Rate</div>
+          <div class="cb-stat-val">${fmt((1-cb.successRate)*100,1)}%</div>
+        </div>
+        <div class="cb-stat">
+          <div class="cb-stat-label">Retry In</div>
+          <div class="cb-stat-val">${cb.circuitState==="open"?"30s":"—"}</div>
+        </div>
+      </div>
+      <div class="cb-actions">
+        <button class="btn btn-success btn-sm" onclick="resetCircuit('${p.id}')">Reset</button>
+        <button class="btn btn-danger btn-sm" onclick="tripCircuit('${p.id}')">Trip</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  const closed = PROVIDERS.filter(p => p.health.circuitState==="closed").length;
+  const open   = PROVIDERS.filter(p => p.health.circuitState==="open").length;
+  const half   = PROVIDERS.filter(p => p.health.circuitState==="half_open").length;
+  document.getElementById("cb-closed-count").textContent = closed;
+  document.getElementById("cb-open-count").textContent   = open;
+  document.getElementById("cb-half-count").textContent   = half;
+}
+
+function tripCircuit(id) {
+  const p = PROVIDERS.find(x => x.id===id);
+  if (p) { p.health.circuitState = "open"; renderProviders(); renderCircuitBreakers(); notify(`Circuit OPEN: ${p.name}`, "warning"); }
+}
+function resetCircuit(id) {
+  const p = PROVIDERS.find(x => x.id===id);
+  if (p) { p.health.circuitState = "closed"; renderProviders(); renderCircuitBreakers(); notify(`Circuit CLOSED: ${p.name}`, "success"); }
+}
+function resetAllCircuits() {
+  PROVIDERS.forEach(p => p.health.circuitState = "closed");
+  renderProviders(); renderCircuitBreakers(); notify("All circuits reset to CLOSED", "success");
+}
+function toggleProvider(id) {
+  const p = PROVIDERS.find(x => x.id===id);
+  if (p) { p.enabled = !p.enabled; renderProviders(); notify(`${p.name} ${p.enabled?"enabled":"disabled"}`, p.enabled?"success":"warning"); }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// FALLBACK CHAINS
+// ═══════════════════════════════════════════════════════════════════════════
+function renderFallbackChains() {
+  ["premium","speed"].forEach(chain => {
+    const el = document.getElementById(`chain-${chain}`);
+    if (!el) return;
+    el.innerHTML = FALLBACK_CHAINS[chain].map((pid, i) => {
+      const p = PROVIDERS.find(x => x.id===pid);
+      if (!p) return "";
+      return `
+      <div class="chain-item">
+        <div class="chain-index">${i+1}</div>
+        <div>
+          <div class="chain-name">${p.icon} ${p.name}</div>
+          <div class="chain-tier">${getTierBadge(p.tier)} &nbsp; P50: ${p.p50}ms &nbsp; $${p.costIn}/$${p.costOut} per MTok</div>
+        </div>
+        ${getCircuitBadge(p.health.circuitState)}
+      </div>`;
+    }).join("");
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// COST TREEMAP
+// ═══════════════════════════════════════════════════════════════════════════
+function renderCostTreemap() {
+  const el = document.getElementById("cost-treemap");
+  const totalCost = COST_DATA.reduce((s,d)=>s+d.cost,0);
+  el.innerHTML = COST_DATA.map(d => {
+    const pct = (d.cost/totalCost*100).toFixed(1);
+    return `
+    <div class="treemap-cell" style="background:${d.bg}; border:1px solid ${d.color}40;" data-tooltip="${d.name}: $${d.cost.toFixed(2)} (${pct}%)">
+      <div class="treemap-name" style="color:${d.color}">${d.name}</div>
+      <div class="treemap-cost" style="color:${d.color}">$${d.cost.toFixed(2)}</div>
+      <div style="font-size:0.6rem; color:${d.color}99">${pct}%</div>
+    </div>`;
+  }).join("");
+}
+
+function renderCostTable() {
+  const totalCost = COST_DATA.reduce((s,d)=>s+d.cost,0);
+  document.getElementById("cost-table-body").innerHTML = COST_DATA.map(d => {
+    const p = PROVIDERS.find(x => x.shortName===d.name || x.name.includes(d.name.replace("."," "))) || {};
+    const pct = (d.cost/totalCost*100).toFixed(1);
+    return `
+    <tr>
+      <td style="color:${d.color}; font-weight:700;">${d.name}</td>
+      <td>${getTierBadge(p.tier||"standard")}</td>
+      <td class="mono">${fmtK(d.requests)}</td>
+      <td class="mono">${d.inTok}M</td>
+      <td class="mono">${d.outTok}M</td>
+      <td class="mono">$${(p.costIn||0).toFixed(3)}</td>
+      <td class="mono">$${(p.costOut||0).toFixed(3)}</td>
+      <td class="mono" style="color:var(--yellow)">$${d.cost.toFixed(2)}</td>
+      <td><div class="progress-bar" style="width:80px;"><div class="progress-fill blue" style="width:${pct}%"></div></div><span style="font-size:0.72rem; font-family:var(--font-mono); color:var(--text-2); margin-left:6px;">${pct}%</span></td>
+    </tr>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ERROR RATES
+// ═══════════════════════════════════════════════════════════════════════════
+function renderErrorRates() {
+  const el = document.getElementById("error-rates");
+  el.innerHTML = PROVIDERS.map(p => {
+    const errRate = (1-p.health.successRate)*100;
+    const color = errRate > 3 ? "var(--red)" : errRate > 1 ? "var(--yellow)" : "var(--green)";
+    return `
+    <div class="gauge-wrap">
+      <div class="gauge-label">${p.icon} ${p.shortName}</div>
+      <div class="gauge-progress">
+        <div class="progress-bar">
+          <div class="progress-fill ${errRate>3?"red":errRate>1?"yellow":"green"}" style="width:${Math.min(errRate*5,100)}%"></div>
+        </div>
+      </div>
+      <div class="gauge-pct mono" style="color:${color}">${errRate.toFixed(2)}%</div>
+    </div>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// METRICS TABLE
+// ═══════════════════════════════════════════════════════════════════════════
+function renderMetricsTable() {
+  document.getElementById("metrics-table").innerHTML = PROVIDERS.map(p => {
+    const hcolor = getHealthColor(p.health.score, p.health.status);
+    const cd = COST_DATA.find(d => p.shortName.includes(d.name.replace(".",""))) || {requests:0, cost:0};
+    return `
+    <tr>
+      <td style="font-weight:700;">${p.icon} ${p.shortName}</td>
+      <td class="mono">${fmtK(cd.requests || randInt(1000,15000))}</td>
+      <td class="mono" style="color:${hcolor}">${fmt(p.health.successRate*100,2)}%</td>
+      <td class="mono">${p.health.avgLatency}ms</td>
+      <td class="mono" style="color:var(--text-2)">${p.p99}ms</td>
+      <td class="mono">${randInt(80,2000)}</td>
+      <td class="mono" style="color:var(--accent-3)">${fmtK(randInt(200,2000))}</td>
+      <td class="mono" style="color:var(--yellow)">$${fmt(cd.cost || randRange(1,50),2)}</td>
+      <td>${getCircuitBadge(p.health.circuitState)}</td>
+    </tr>`;
+  }).join("");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE EVENTS LOG
+// ═══════════════════════════════════════════════════════════════════════════
+const strategies = ["hybrid","cost_optimized","latency_optimized","quality_optimized","failover","round_robin"];
+const outcomes   = ["success","success","success","success","cache_hit","fallback","error"];
+
+function genEvent() {
+  const p = PROVIDERS[randInt(0,PROVIDERS.length-1)];
+  const tokens = randInt(150, 3000);
+  const cost   = (tokens * p.costIn / 1000000 * 4).toFixed(4);
+  return { provider:p.shortName, icon:p.icon, strategy:strategies[randInt(0,strategies.length-1)],
+           tokens, cost, outcome:outcomes[randInt(0,outcomes.length-1)], ts:new Date() };
+}
+
+let events = Array.from({length:15}, genEvent);
+
+function renderEvents() {
+  const log = document.getElementById("events-log");
+  if (!log) return;
+  log.innerHTML = events.slice(-20).reverse().map(e => {
+    const t = e.ts.toTimeString().split(" ")[0];
+    const oColor = e.outcome==="success"||e.outcome==="cache_hit" ? "var(--green)" :
+                   e.outcome==="fallback" ? "var(--yellow)" : "var(--red)";
+    return `<div class="event-row">
+      <span class="event-time">${t}</span>
+      <span class="event-provider">${e.icon} ${e.provider}</span>
+      <span class="event-strategy" style="color:${oColor}">${e.strategy}</span>
+      <span class="event-tokens">${fmtK(e.tokens)}</span>
+      <span class="event-cost">$${e.cost}</span>
+    </div>`;
+  }).join("");
+}
+
+function clearEvents() { events = []; renderEvents(); notify("Events cleared", "info"); }
+
+function tickEvents() {
+  if (Math.random() > 0.3) events.push(genEvent());
+  if (events.length > 200) events.shift();
+  renderEvents();
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHARTS
+// ═══════════════════════════════════════════════════════════════════════════
+
+// Simple canvas sparkline
+function drawSparkline(canvasId, data, color) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  canvas.width = canvas.offsetWidth * devicePixelRatio;
+  canvas.height = canvas.offsetHeight * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  const W = canvas.offsetWidth, H = canvas.offsetHeight;
+  const min = Math.min(...data), max = Math.max(...data);
+  const range = max - min || 1;
+  ctx.clearRect(0, 0, W, H);
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = (i / (data.length-1)) * W;
+    const y = H - ((v-min)/range) * (H-4) - 2;
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0, color + "40");
+  grad.addColorStop(1, color + "00");
+  ctx.lineTo(W,H); ctx.lineTo(0,H);
+  ctx.fillStyle = grad; ctx.fill();
+}
+
+// Throughput line chart
+let throughputData = Array.from({length:30}, ()=>randRange(300,900));
+let throughputChart = null;
+
+function drawThroughput() {
+  const canvas = document.getElementById("throughput-chart");
+  if (!canvas) return;
+  if (canvas.width !== canvas.offsetWidth * devicePixelRatio) {
+    canvas.width = canvas.offsetWidth * devicePixelRatio;
+    canvas.height = canvas.offsetHeight * devicePixelRatio;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.scale(1,1); // already set
+  const W = canvas.offsetWidth, H = canvas.offsetHeight;
+  const dpr = devicePixelRatio;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0,0,W,H);
+
+  const data = throughputData;
+  const min = Math.min(...data)*0.8, max = Math.max(...data)*1.1;
+  const range = max - min;
+
+  // Grid lines
+  ctx.strokeStyle = "rgba(255,255,255,0.04)";
+  ctx.lineWidth = 1;
+  for (let i=0;i<5;i++) {
+    const y = H - (i/4)*(H-30)-15;
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+  }
+
+  // Line
+  ctx.beginPath();
+  data.forEach((v,i)=>{
+    const x = (i/(data.length-1))*(W-20)+10;
+    const y = H-15 - ((v-min)/range)*(H-30);
+    i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle="#3b82f6"; ctx.lineWidth=2.5; ctx.stroke();
+
+  // Fill
+  const lastX = (data.length-1)/(data.length-1)*(W-20)+10;
+  const lastY = H-15-((data[data.length-1]-min)/range)*(H-30);
+  ctx.lineTo(lastX, H-15); ctx.lineTo(10, H-15);
+  const grad = ctx.createLinearGradient(0,0,0,H);
+  grad.addColorStop(0,"rgba(59,130,246,0.25)"); grad.addColorStop(1,"rgba(59,130,246,0)");
+  ctx.fillStyle=grad; ctx.fill();
+
+  // Labels
+  ctx.fillStyle="#4d6380"; ctx.font="10px Inter"; ctx.textAlign="left";
+  data.forEach((v,i)=>{
+    if (i%6!==0) return;
+    const x = (i/(data.length-1))*(W-20)+10;
+    ctx.fillText(`${i}m`, x, H-2);
+  });
+}
+
+// Latency histogram
+function drawLatencyChart() {
+  const canvas = document.getElementById("latency-chart");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.offsetWidth, H = canvas.offsetHeight;
+  canvas.width = W * devicePixelRatio; canvas.height = H * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  ctx.clearRect(0,0,W,H);
+
+  const buckets = [50,100,200,300,500,750,1000,1500,2000,3000,5000];
+  const counts  = [5,12,28,24,18,9,4,2,1,0.5,0.2];
+  const colors  = ["#10b981","#10b981","#22c55e","#84cc16","#f59e0b","#f59e0b","#ef4444","#ef4444","#ef4444","#ef4444","#ef4444"];
+  const maxC    = Math.max(...counts);
+  const barW    = (W-40) / buckets.length - 4;
+
+  counts.forEach((c,i)=>{
+    const x = 20 + i*(barW+4);
+    const barH = (c/maxC)*(H-30);
+    const y = H-20-barH;
+    ctx.fillStyle = colors[i]+"aa";
+    ctx.fillRect(x, y, barW, barH);
+    ctx.fillStyle = colors[i];
+    ctx.fillRect(x, y, barW, 2);
+    if (i%3===0) {
+      ctx.fillStyle="#4d6380"; ctx.font="9px JetBrains Mono"; ctx.textAlign="center";
+      ctx.fillText(buckets[i]+"ms", x+barW/2, H-6);
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SIMULATOR
+// ═══════════════════════════════════════════════════════════════════════════
+
+function getSelectedCaps() {
+  return Array.from(document.getElementById("sim-capabilities").selectedOptions).map(o=>o.value);
+}
+
+function runSimulation() {
+  const strategy  = document.getElementById("sim-strategy").value;
+  const caps      = getSelectedCaps();
+  const maxCost   = parseFloat(document.getElementById("sim-max-cost").value) || null;
+  const maxLat    = parseFloat(document.getElementById("sim-max-latency").value) || null;
+  const temp      = parseFloat(document.getElementById("sim-temperature").value) || 0;
+  const prompt    = document.getElementById("sim-prompt").value;
+
+  const resultBox = document.getElementById("sim-result");
+  resultBox.className = "result-box shimmer";
+  resultBox.textContent = "⏳ Computing routing decision...";
+
+  setTimeout(() => {
+    // Filter eligible providers
+    let eligible = PROVIDERS.filter(p => p.enabled && p.health.circuitState !== "open");
+
+    // Capability filter
+    eligible = eligible.filter(p => caps.every(c => p.caps.includes(c)));
+
+    // Cost filter
+    if (maxCost !== null) {
+      const estIn = Math.ceil(prompt.length/4);
+      const estOut = 500;
+      eligible = eligible.filter(p => (estIn*p.costIn + estOut*p.costOut)/1e6 <= maxCost);
+    }
+
+    // Latency filter
+    if (maxLat !== null) {
+      eligible = eligible.filter(p => p.p50 <= maxLat);
+    }
+
+    if (!eligible.length) {
+      resultBox.className = "result-box has-error";
+      resultBox.textContent = "❌ No eligible providers found!\n\nFilters applied:\n  Capabilities: " + caps.join(", ") +
+        (maxCost ? "\n  Max cost: $" + maxCost : "") +
+        (maxLat ? "\n  Max latency: " + maxLat + "ms" : "") +
+        "\n\nTry relaxing your constraints.";
+      return;
+    }
+
+    // Score providers based on strategy
+    const scoredProviders = eligible.map(p => {
+      let score = 0;
+      if (strategy === "cost_optimized") {
+        score = 1 / (p.costIn + p.costOut + 0.001);
+      } else if (strategy === "latency_optimized") {
+        score = 1 / (p.p50 + 1);
+      } else if (strategy === "quality_optimized") {
+        const tierScore = { premium:1, standard:0.7, economy:0.4, edge:0.5 };
+        score = (tierScore[p.tier]||0.5) * p.health.score/100;
+      } else if (strategy === "health_weighted") {
+        score = p.health.score/100;
+      } else if (strategy === "round_robin") {
+        score = Math.random(); // simulate round-robin
+      } else { // hybrid
+        const h = p.health.score/100;
+        const l = 1 - Math.min(p.p50/5000,1);
+        const c = 1/(1+(p.costIn+p.costOut)*50);
+        const cp= p.caps.length/14;
+        score = 0.35*h + 0.25*l + 0.25*c + 0.15*cp;
+      }
+      return { ...p, score };
+    });
+
+    scoredProviders.sort((a,b) => b.score - a.score);
+    const selected = scoredProviders[0];
+    const fallback = scoredProviders.slice(1, 4);
+
+    const estIn  = Math.ceil(prompt.length/4);
+    const estOut = 256;
+    const cost   = ((estIn*selected.costIn + estOut*selected.costOut)/1e6).toFixed(6);
+    const cacheEligible = temp <= 0.1;
+    const routingTime = (Math.random()*2 + 0.5).toFixed(2);
+
+    const result = {
+      request_id: "req_" + Math.random().toString(36).substr(2,12),
+      strategy_used: strategy,
+      selected_provider: selected.id,
+      selected_provider_name: selected.name,
+      from_cache: cacheEligible && Math.random() < 0.35,
+      estimated_cost_usd: parseFloat(cost),
+      routing_latency_ms: parseFloat(routingTime),
+      candidates_evaluated: eligible.map(p=>p.id),
+      fallback_chain: fallback.map(p=>p.id),
+      budget_warning: Math.random() < 0.1,
+      provider_details: {
+        tier: selected.tier,
+        region: selected.region,
+        health_score: selected.health.score,
+        p50_latency_ms: selected.p50,
+        circuit_state: selected.health.circuitState,
+      }
+    };
+
+    resultBox.className = "result-box has-result";
+    resultBox.textContent = JSON.stringify(result, null, 2);
+
+    // Render fallback chain
+    const fbEl = document.getElementById("sim-fallback-chain");
+    if (fbEl) {
+      fbEl.innerHTML = fallback.map((p, i) => `
+        <div class="chain-item">
+          <div class="chain-index">${i+2}</div>
+          <div>
+            <div class="chain-name">${p.icon} ${p.name}</div>
+            <div class="chain-tier">${getTierBadge(p.tier)} &nbsp; Score: ${(p.score*100).toFixed(1)}</div>
+          </div>
+          ${getCircuitBadge(p.health.circuitState)}
+        </div>`).join("");
+    }
+
+    // Add event to live log
+    events.push({ provider:selected.shortName, icon:selected.icon, strategy,
+      tokens:estIn+estOut, cost:cost, outcome:result.from_cache?"cache_hit":"success", ts:new Date() });
+    renderEvents();
+
+    notify(`Routed to ${selected.name} (${routingTime}ms decision)`, result.from_cache?"info":"success");
+  }, 600);
+}
+
+function loadPreset(name) {
+  const presets = {
+    economy: { strategy:"cost_optimized", caps:["text_generation","chat"], maxCost:0.001, maxLat:null, temp:0.0, prompt:"Summarize this text briefly." },
+    premium: { strategy:"quality_optimized", caps:["text_generation","chat","reasoning","function_calling"], maxCost:null, maxLat:null, temp:0.7, prompt:"Analyze the strategic implications of this market shift and provide structured recommendations." },
+    speed:   { strategy:"latency_optimized", caps:["text_generation","chat"], maxCost:null, maxLat:500, temp:0.0, prompt:"Quick reply to this customer query." },
+    failover:{ strategy:"failover", caps:["text_generation","chat"], maxCost:null, maxLat:null, temp:0.0, prompt:"Critical business query requiring high availability." },
+    code:    { strategy:"hybrid", caps:["code_generation","function_calling","json_mode"], maxCost:null, maxLat:null, temp:0.2, prompt:"Write a Python function to parse JSON and validate against a schema." },
+    vision:  { strategy:"quality_optimized", caps:["image_understanding","text_generation"], maxCost:null, maxLat:null, temp:0.0, prompt:"Describe what you see in this image." },
+  };
+  const p = presets[name];
+  if (!p) return;
+
+  document.getElementById("sim-strategy").value = p.strategy;
+  document.getElementById("sim-max-cost").value = p.maxCost || "";
+  document.getElementById("sim-max-latency").value = p.maxLat || "";
+  document.getElementById("sim-temperature").value = p.temp;
+  document.getElementById("sim-prompt").value = p.prompt;
+
+  const sel = document.getElementById("sim-capabilities");
+  Array.from(sel.options).forEach(o => { o.selected = p.caps.includes(o.value); });
+
+  notify(`Preset loaded: ${name}`, "info");
+  runSimulation();
+}
+
+function flushCache() {
+  notify("Inference cache flushed", "warning");
+}
+
+function exportTelemetry() {
+  notify("Telemetry exported to JSONL", "success");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LIVE METRICS UPDATE
+// ═══════════════════════════════════════════════════════════════════════════
+let reqCount = 47291;
+let cacheHits = 16410;
+let costSaved = 847;
+
+function updateOverviewStats() {
+  reqCount += randInt(0,8);
+  cacheHits += Math.random() > 0.65 ? 1 : 0;
+  costSaved = (cacheHits * 0.052).toFixed(0);
+
+  const hitRate = (cacheHits/reqCount*100).toFixed(1);
+  const errRate = (0.12 + (Math.random()-0.5)*0.03).toFixed(2);
+
+  const el = id => document.getElementById(id);
+  if (el("stat-total-requests")) el("stat-total-requests").textContent = fmtK(reqCount);
+  if (el("stat-cache-hit"))      el("stat-cache-hit").textContent = hitRate + "%";
+  if (el("stat-cost-saved"))     el("stat-cost-saved").textContent = "$" + costSaved;
+  if (el("stat-error-rate"))     el("stat-error-rate").textContent = errRate + "%";
+
+  // Load bars
+  const loads = [31+randInt(-2,2), 22+randInt(-1,1), 19+randInt(-1,1), 14+randInt(-1,1)];
+  ["gpt4o","claude","gemini-flash","gpt4o-mini"].forEach((id,i)=>{
+    const bar = document.getElementById(`load-${id}`);
+    const pct = document.getElementById(`load-${id==="gemini-flash"?"gemini":id==="gpt4o-mini"?"mini":id}-pct`) ||
+                document.getElementById(`load-${id}-pct`);
+    if (bar) bar.style.width = loads[i]+"%";
+  });
+}
+
+function updateProviderHealthSimulated() {
+  PROVIDERS.forEach(p => {
+    // Simulate small fluctuations
+    p.health.avgLatency = Math.max(50, p.health.avgLatency + randRange(-20,20));
+    p.health.successRate = Math.min(1.0, Math.max(0.85, p.health.successRate + (Math.random()-0.5)*0.005));
+    p.health.score = 0.6*p.health.successRate*100 + 0.4*Math.max(0,100 - p.health.avgLatency/2000*100);
+    if (p.health.score > 95) p.health.status = "healthy";
+    else if (p.health.score > 80) p.health.status = "degraded";
+    else p.health.status = "unhealthy";
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// SPARKLINES
+// ═══════════════════════════════════════════════════════════════════════════
+function initSparklines() {
+  const req    = Array.from({length:20},()=>randRange(300,700));
+  const cache  = Array.from({length:20},()=>randRange(0.25,0.40));
+  const lat    = Array.from({length:20},()=>randRange(1.5,3.5));
+  const cost   = Array.from({length:20},()=>randRange(600,900));
+  const provs  = Array.from({length:20},()=>9);
+  const errs   = Array.from({length:20},()=>randRange(0.08,0.20));
+
+  setTimeout(()=>{
+    drawSparkline("spark-requests",req,"#3b82f6");
+    drawSparkline("spark-cache",   cache,"#10b981");
+    drawSparkline("spark-latency", lat,"#8b5cf6");
+    drawSparkline("spark-cost-saved",cost,"#06b6d4");
+    drawSparkline("spark-providers",provs,"#f97316");
+    drawSparkline("spark-errors",  errs,"#ef4444");
+  }, 200);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INIT & UPDATE LOOPS
+// ═══════════════════════════════════════════════════════════════════════════
+function init() {
+  renderProviders();
+  renderCircuitBreakers();
+  renderFallbackChains();
+  renderCostTreemap();
+  renderCostTable();
+  renderErrorRates();
+  renderMetricsTable();
+  renderEvents();
+  initSparklines();
+
+  setTimeout(()=>{
+    drawThroughput();
+    drawLatencyChart();
+  }, 100);
+}
+
+// Main update tick: 2s
+setInterval(() => {
+  updateProviderHealthSimulated();
+  updateOverviewStats();
+  tickEvents();
+
+  throughputData.push(randRange(300,900));
+  if (throughputData.length > 30) throughputData.shift();
+  drawThroughput();
+}, 2000);
+
+// Slower update: 10s
+setInterval(() => {
+  renderProviders();
+  renderCircuitBreakers();
+  renderMetricsTable();
+  renderErrorRates();
+}, 10000);
+
+// Occasionally simulate a circuit trip
+setInterval(() => {
+  if (Math.random() < 0.08) {
+    const p = PROVIDERS[randInt(0, PROVIDERS.length-1)];
+    if (p.health.circuitState === "closed") {
+      p.health.circuitState = "open";
+      notify(`🚨 Circuit OPEN: ${p.name} – automatic failover activated`, "error");
+      setTimeout(() => {
+        p.health.circuitState = "half_open";
+        notify(`🔄 Circuit HALF-OPEN: ${p.name} probing recovery`, "warning");
+        setTimeout(() => {
+          p.health.circuitState = "closed";
+          notify(`✅ Circuit CLOSED: ${p.name} fully recovered`, "success");
+          renderProviders(); renderCircuitBreakers();
+        }, 5000);
+        renderProviders(); renderCircuitBreakers();
+      }, 8000);
+      renderProviders(); renderCircuitBreakers();
+    }
+  }
+}, 15000);
+
+init();
+</script>
+</body>
+</html>
