@@ -41,7 +41,9 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: |
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio pytest-cov
       - run: pytest tests/ -x --tb=short -q
         env:
           DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_db
