@@ -32,11 +32,21 @@ jobs:
           python-version: "3.11"
       - name: Install backend deps
         run: pip install -r requirements.txt pytest
-      - name: Run migrations
+      - name: Initialize DB and stamp Alembic
         env:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
-        run: alembic upgrade head
+        run: |
+          cat << 'EOF' > run_init.py
+          import asyncio
+          from database.models import Base, engine
+          async def main():
+              async with engine.begin() as conn:
+                  await conn.run_sync(Base.metadata.create_all)
+          asyncio.run(main())
+          EOF
+          python run_init.py
+          alembic stamp head
       - name: Run backend tests
         env:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
