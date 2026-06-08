@@ -54,15 +54,21 @@ base_max_overflow = max(2, _primary_budget // 3) if "sqlite" not in DATABASE_URL
 base_readonly_pool     = _replica_budget if "sqlite" not in DATABASE_READONLY_URL else 5
 base_readonly_overflow = max(1, _replica_budget // 3) if "sqlite" not in DATABASE_READONLY_URL else 10
 
+engine_kwargs = {}
+if "sqlite" not in DATABASE_URL:
+    engine_kwargs.update({
+        "pool_size": int(os.getenv("DB_POOL_SIZE", str(base_pool_size))),
+        "max_overflow": int(os.getenv("DB_MAX_OVERFLOW", str(base_max_overflow))),
+        "pool_timeout": int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "15")),
+    })
+
 engine = create_async_engine(
     DATABASE_URL,
     echo=False,
-    pool_size=int(os.getenv("DB_POOL_SIZE", str(base_pool_size))),
-    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", str(base_max_overflow))),
-    pool_timeout=int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "15")),
     pool_recycle=int(os.getenv("DB_POOL_RECYCLE_SECONDS", "1800")),
     pool_pre_ping=True,
     connect_args=_ASYNCPG_CONNECT_ARGS,
+    **engine_kwargs,
 )
 
 @event.listens_for(engine.sync_engine, "connect")
@@ -77,15 +83,21 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 # Falls back to the primary URL if DATABASE_READONLY_URL is not set.
 _ASYNCPG_READONLY_CONNECT_ARGS = {"statement_cache_size": 0} if "pooler.supabase" in DATABASE_READONLY_URL else {}
 
+read_engine_kwargs = {}
+if "sqlite" not in DATABASE_READONLY_URL:
+    read_engine_kwargs.update({
+        "pool_size": int(os.getenv("DB_READONLY_POOL_SIZE", str(base_readonly_pool))),
+        "max_overflow": int(os.getenv("DB_READONLY_MAX_OVERFLOW", str(base_readonly_overflow))),
+        "pool_timeout": int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "15")),
+    })
+
 read_engine = create_async_engine(
     DATABASE_READONLY_URL,
     echo=False,
-    pool_size=int(os.getenv("DB_READONLY_POOL_SIZE", str(base_readonly_pool))),
-    max_overflow=int(os.getenv("DB_READONLY_MAX_OVERFLOW", str(base_readonly_overflow))),
-    pool_timeout=int(os.getenv("DB_POOL_TIMEOUT_SECONDS", "15")),
     pool_recycle=1800,
     pool_pre_ping=True,
     connect_args=_ASYNCPG_READONLY_CONNECT_ARGS,
+    **read_engine_kwargs,
 )
 
 AsyncSessionLocal = async_sessionmaker(
