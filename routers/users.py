@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, Depends, Request, HTTPException, BackgroundTasks, Query, Response
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional
 import logging
@@ -269,7 +269,7 @@ async def delete_user_account(
 #
 # Security: JWT-authenticated. Returns only the calling user's own subscription.
 # Backend is the authoritative source of truth — UI cannot fake plan status.
-# ─────────────────────────────────────────────────────────────────────────────
+# ────────────────────────────────────────────────────────────────�[...]
 
 @router.get("/subscription")
 async def get_subscription(
@@ -356,3 +356,4 @@ async def get_subscription(
         )
         raise HTTPException(status_code=500, detail="Failed to retrieve subscription")
 
+    
