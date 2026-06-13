@@ -38,6 +38,8 @@ hvac==2.3.0
 # ── Numeric / ML ──────────────────────────────────────────────────────────────
 # numpy: vectorized cosine similarity in semantic cache batch lookup
 numpy==1.26.4
+# python-dateutil: relativedelta for billing/forecasting date arithmetic
+python-dateutil==2.9.0
 
 # ── LLM Providers ─────────────────────────────────────────────────────────────
 openai==1.51.0
