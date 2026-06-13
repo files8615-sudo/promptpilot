@@ -13,7 +13,7 @@ import api from './api';
 import { API_BASE_URL } from './config';
 import { useAnalyzeJob } from './hooks/useAnalyzeJob';
 import { useAppStore } from './store/appStore';
-import { EXPERT_PROMPTS, FREE_PROMPT_LIMIT, SOFT_NUDGE_AT } from './lib/constants';
+import { EXPERT_PROMPTS, FREE_PROMPT_LIMIT, SOFT_NUDGE_AT } from './lib/constants.js';
 
 const AnalyticsDashboard = lazy(() => import('./components/AnalyticsDashboard'));
 const ResultsView = lazy(() => import('./components/ResultsView'));

@@ -58,14 +58,14 @@ regexes = [
 
 paths = [
   # Ignore lock files, compiled assets, and test fixtures
-  '''.venv''',
-  '''node_modules''',
-  '''*.lock''',
-  '''tests/fixtures''',
-  '''.pytest_cache''',
-  '''*.db''',
-  '''*.db-wal''',
-  '''*.db-shm''',
+  '''.*\.venv.*''',
+  '''.*node_modules.*''',
+  '''.*\.lock$''',
+  '''.*tests/fixtures.*''',
+  '''.*\.pytest_cache.*''',
+  '''.*\.db$''',
+  '''.*\.db-wal$''',
+  '''.*\.db-shm$''',
 ]
 
 commits = [
