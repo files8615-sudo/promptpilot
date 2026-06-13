@@ -109,3 +109,12 @@ noc_audit.log
 *.sha256
 # F-16: .attestations.log contains full user prompt bodies in plaintext — never commit
 .attestations.log
+
+# ===================================================
+# Generated test/CI artifacts (do not track in VCS)
+# ===================================================
+frontend/playwright-report/
+frontend/tests/.results/
+scratch/
+reports/
+runs.json
