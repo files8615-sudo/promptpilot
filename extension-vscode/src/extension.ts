@@ -56,17 +56,19 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       tracesSampleRate: 0, // Disable performance tracing initially
       beforeSend(event) {
         // Sanitize sensitive info
-        if (event.request) {
-          if (event.request.headers) {
+        const req = event.request;
+        if (req) {
+          const headers = req.headers;
+          if (headers) {
             const sensitiveHeaders = ['authorization', 'x-api-key', 'cookie', 'set-cookie', 'x-tenant-id'];
-            Object.keys(event.request.headers).forEach(key => {
+            Object.keys(headers).forEach(key => {
               if (sensitiveHeaders.includes(key.toLowerCase())) {
-                event.request.headers[key] = '[REDACTED]';
+                headers[key] = '[REDACTED]';
               }
             });
           }
-          if (event.request.url) {
-            event.request.url = event.request.url.replace(/(token|password|secret|key)=[^&]+/gi, '$1=[REDACTED]');
+          if (req.url) {
+            req.url = req.url.replace(/(token|password|secret|key)=[^&]+/gi, '$1=[REDACTED]');
           }
         }
         return event;
@@ -411,7 +413,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 headers: { 'Authorization': `Bearer ${t}` },
               });
               if (!resp.ok) { return; }
-              const sub = await resp.json();
+              const sub = await resp.json() as { plan: string; plan_code: string; quota_used: number; quota_limit: number; is_pro: boolean; };
               _analysisProvider?.notifyPlanChanged(sub);
             } catch { /* ignore */ }
           };

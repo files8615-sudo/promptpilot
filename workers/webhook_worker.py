@@ -11,6 +11,7 @@ async def process_pending_webhooks():
     Polls the ProcessedWebhook table for pending events and processes them.
     ISSUE-22: Outbox Pattern for Webhooks (Async Processing)
     """
+    from sqlalchemy.exc import OperationalError as _SAOperationalError
     async with AsyncSessionLocal() as db:
         try:
             # Fetch up to 10 pending webhooks, locking them for update
@@ -56,6 +57,18 @@ async def process_pending_webhooks():
                             err_webhook.error_msg = str(e)
                             await error_db.commit()
 
+        except _SAOperationalError as e:
+            # Table may not exist yet in dev/test environments where migrations
+            # haven't been applied.  Log at WARNING (not ERROR) to avoid
+            # spurious Sentry alerts; the worker will retry on the next poll cycle.
+            err_msg = str(e).lower()
+            if "no such table" in err_msg or "does not exist" in err_msg:
+                logger.warning(
+                    "webhook_worker: processed_webhooks table not found — "
+                    "run 'alembic upgrade head' to apply migrations. Skipping cycle."
+                )
+            else:
+                logger.error("Operational DB error in webhook processing loop", exc_info=True)
         except Exception as e:
             logger.error("Error in webhook processing loop", exc_info=True)
 

@@ -28,7 +28,6 @@ import {
   getBackoffDelay,
   isAuthCloseCode,
   logStructured,
-  notifyAuthFailure,
   raceWithAbort,
   stringifyError,
 } from './reliability';
@@ -90,7 +89,7 @@ class EventClient {
   private connectionEpoch                                  = 0;
   private _lastEventId                                      = '0-0';
   private _apiBaseUrl                                       = '';
-  private _tokenProvider: ((signal?: AbortSignal) => Promise<string | undefined>) | null = null;
+  private _tokenProvider: ((signal?: AbortSignal, forceRefresh?: boolean) => Promise<string | undefined>) | null = null;
   private _stopped                                          = false;
   private _context: vscode.ExtensionContext | null          = null;
   private _lastHeartbeatMs                                  = 0;
@@ -143,7 +142,7 @@ class EventClient {
   /** Start the client. Call once after extension activation. */
   async connect(
     apiBaseUrl: string,
-    tokenProvider: (signal?: AbortSignal) => Promise<string | undefined>,
+    tokenProvider: (signal?: AbortSignal, forceRefresh?: boolean) => Promise<string | undefined>,
   ): Promise<void> {
     this._stopped        = false;
     this._apiBaseUrl     = apiBaseUrl;

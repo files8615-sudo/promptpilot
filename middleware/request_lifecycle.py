@@ -286,13 +286,23 @@ class RequestLifecycleMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(content=cached_response, headers={"X-Cache": "HIT", "X-Trace-ID": trace_id})
 
         # 6. Timeout and Provider Failover Execution
+        # REQUEST_TIMEOUT_SECONDS defaults to 60s — LLM inference (especially
+        # on /analyze-prompt with multi-iteration optimization) legitimately
+        # takes 30–50s under normal load.  The previous 30s limit was causing
+        # false 504s.  Operators can lower this per-environment via the env var.
+        _timeout = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "60"))
         start_time = time.perf_counter()
         try:
-            # Enforce 30s timeout on execution path
-            response = await asyncio.wait_for(call_next(request), timeout=30.0)
+            response = await asyncio.wait_for(call_next(request), timeout=_timeout)
         except asyncio.TimeoutError:
-            logger.error("Request lifecycle timeout occurred on path=%s", path)
-            return JSONResponse(status_code=504, content={"error": "gateway_timeout", "message": "Upstream provider execution timed out"})
+            logger.error(
+                "Request lifecycle timeout occurred on path=%s timeout=%.0fs",
+                path, _timeout,
+            )
+            return JSONResponse(
+                status_code=504,
+                content={"error": "gateway_timeout", "message": "Upstream provider execution timed out"},
+            )
         except Exception as exc:
             logger.exception("Provider execution failed: %s", exc)
             return JSONResponse(status_code=502, content={"error": "provider_error", "message": str(exc)})

@@ -7,7 +7,7 @@ rules:
 
   # ── 1. Detect hardcoded JWT secrets ────────────────────────────
   - id: hardcoded-jwt-secret
-    patterns:
+    pattern-either:
       - pattern: |
           JWT_SECRET = "..."
       - pattern: |
@@ -63,7 +63,7 @@ rules:
 
   # ── 4. Raw SQL string interpolation (SQL injection) ────────────
   - id: raw-sql-fstring
-    patterns:
+    pattern-either:
       - pattern: |
           $CONN.execute(f"...{$VAR}...")
       - pattern: |
@@ -82,7 +82,7 @@ rules:
 
   # ── 5. Unvalidated tenant header ───────────────────────────────
   - id: trust-tenant-header
-    patterns:
+    pattern-either:
       - pattern: |
           request.headers.get("X-Tenant-ID")
       - pattern: |
@@ -100,7 +100,7 @@ rules:
 
   # ── 6. Missing auth dependency on a router endpoint ────────────
   - id: unprotected-router-endpoint
-    patterns:
+    pattern-either:
       - pattern: |
           @$ROUTER.post(...)
           async def $FUNC($REQ: Request):
@@ -156,25 +156,29 @@ rules:
       cwe: "CWE-284"
       category: security
 
-  # ── 9. Direct innerHTML/dangerouslySetInnerHTML without Trusted Types ──
-  - id: dangerously-set-inner-html
-    patterns:
-      - pattern-either:
-          - pattern: |
-              dangerouslySetInnerHTML={...}
-          - pattern: |
-              $EL.innerHTML = $VAL
-      - pattern-not:
-          - pattern: |
-              dangerouslySetInnerHTML={{__html: DOMPurify.sanitize(...)}}
-          - pattern: |
-              dangerouslySetInnerHTML={{__html: trustedTypes.createPolicy(...)}}
+  # ── 9. Direct innerHTML without sanitization ───────────────────
+  - id: raw-inner-html
+    pattern: |
+      $EL.innerHTML = $VAL
     message: >
-      Direct DOM insertion detected without Trusted Types or DOMPurify.
-      This can lead to DOM-Based Cross-Site Scripting (XSS). Use trustedTypes
-      or call DOMPurify.sanitize().
+      Direct innerHTML assignment detected without sanitization.
+      This can lead to DOM-Based Cross-Site Scripting (XSS).
+      Use DOMPurify.sanitize() or the Trusted Types API.
     languages: [javascript, typescript]
     severity: ERROR
+    metadata:
+      cwe: "CWE-79"
+      owasp: "A03:2021 – Injection"
+      category: security
+
+  # ── 9b. dangerouslySetInnerHTML without DOMPurify (JSX) ─────────
+  - id: dangerous-set-inner-html-jsx
+    pattern: <$TAG dangerouslySetInnerHTML={...} />
+    message: >
+      dangerouslySetInnerHTML used in JSX. Ensure the content is
+      sanitized with DOMPurify.sanitize() to prevent XSS attacks.
+    languages: [tsx, jsx]
+    severity: WARNING
     metadata:
       cwe: "CWE-79"
       owasp: "A03:2021 – Injection"

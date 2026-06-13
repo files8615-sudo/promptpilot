@@ -1376,9 +1376,11 @@ async def request_context_middleware(request: Request, call_next):
 
         sample_rate = request_log_sample_rate(response.status_code)
         if should_sample(sample_rate):
+            # Use WARNING (not ERROR) for 5xx responses here so that routine
+            # request sampling does not create Sentry events.  Real errors are
+            # captured directly via exception handlers with full stack traces.
             level = (
-                logger.error if response.status_code >= 500
-                else logger.warning if response.status_code >= 400
+                logger.warning if response.status_code >= 400
                 else logger.info
             )
             level(
@@ -1387,9 +1389,9 @@ async def request_context_middleware(request: Request, call_next):
                     "method": request.method,
                     "path": request.url.path,
                     "status_code": response.status_code,
-                "duration_ms": round(duration * 1000.0, 2),
-            },
-        )
+                    "duration_ms": round(duration * 1000.0, 2),
+                },
+            )
     # Security headers for all responses (if not already set by upstream/security middlewares)
     if "X-Content-Type-Options" not in response.headers:
         response.headers["X-Content-Type-Options"] = "nosniff"

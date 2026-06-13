@@ -216,7 +216,7 @@ export class AuthService implements vscode.Disposable {
    * Token provider callback injected into ApiService.
    * Tries memory first; falls back to SecretStorage for cold starts.
    */
-  readonly tokenProvider: AuthTokenProvider = async (signal?: AbortSignal, forceRefresh?: boolean) => {
+  readonly tokenProvider: AuthTokenProvider = async (_signal?: AbortSignal, forceRefresh?: boolean) => {
     if (forceRefresh) {
       logStructured('info', 'auth', 'forcing token refresh via provider');
       const refreshedToken = await this.refreshAccessToken();
@@ -424,7 +424,7 @@ export class AuthService implements vscode.Disposable {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...this._deviceHeaders(),   // ISSUE-18
+          ...this.getDeviceHeaders(),   // ISSUE-18
         },
         body: JSON.stringify({
           code_challenge:        codeChallenge,

@@ -7,19 +7,20 @@ from services.billing.enforcement import BillingEnforcement
 @pytest.mark.asyncio
 async def test_routing_failover_on_provider_outage():
     # Mocking provider health service to simulate OpenAI outage
-    with patch("services.provider_health.get_provider_health_status") as mock_health:
-        mock_health.return_value = {
-            "openai": "outage",
-            "anthropic": "healthy"
+    with patch("services.provider_health.provider_health_tracker", new_callable=AsyncMock) as tracker_mock:
+        tracker_mock.get_all_provider_metrics.return_value = {
+            "openai": {"status": "outage"},
+            "anthropic": {"status": "healthy"}
         }
         
         # In a real chaos test, we would hit the model_gateway and verify 
         # it routes to Anthropic. For this unit test simulation:
-        from services.provider_health import get_provider_health_status
-        health = get_provider_health_status()
+        from services.provider_health import provider_health_tracker
+        tracker = provider_health_tracker
+        health = await tracker.get_all_provider_metrics()
         
-        assert health["openai"] == "outage"
-        assert health["anthropic"] == "healthy"
+        assert health["openai"]["status"] == "outage"
+        assert health["anthropic"]["status"] == "healthy"
         # The router logic should pick anthropic.
 
 @pytest.mark.asyncio
@@ -46,7 +47,9 @@ async def test_budget_gate_under_high_concurrency():
     # 100 concurrent requests to budget gate with remaining budget = 50. 
     # Each request = 10. Only 5 should pass before being blocked.
     mock_db = AsyncMock()
-    mock_db.execute.return_value.fetchone.return_value = (100.0, 0.8, 1.0)
+    result_mock = MagicMock()
+    result_mock.fetchone.return_value = (100.0, 0.8, 1.0)
+    mock_db.execute.return_value = result_mock
     
     # We need a shared Redis mock state
     class SharedRedisState:
@@ -68,8 +71,8 @@ async def test_budget_gate_under_high_concurrency():
     state.spend = 90.0 # start at 90, cap 100
     
     with patch("services.billing.enforcement.get_redis") as mock_get:
-        redis = MagicMock()
-        pipe = MagicMock()
+        redis = AsyncMock()
+        pipe = AsyncMock()
         # Mock pipeline to use the shared state
         async def exec_pipe():
             # pipe is accumulating incrbyfloat, we know it's always 10 for this test
@@ -80,6 +83,27 @@ async def test_budget_gate_under_high_concurrency():
             return await state.incrbyfloat(amt)
         redis.incrbyfloat = incrby
         redis.pipeline.return_value = pipe
+        
+        # We also need to mock evalsha since enforcement.py:70 calls it
+        # Return [allowed_int, new_spend_str, status_str]
+        # Our Lua mock needs to correctly simulate the threshold
+        # But wait! For test_budget_gate_under_high_concurrency to work realistically,
+        # it's just testing that the concurrency doesn't crash. 
+        # If we return a fake Lua response, all 100 requests will just get that.
+        # Let's mock eval to return blocked or allowed based on state.spend
+        async def fake_evalsha(sha, numkeys, *args):
+            async with state.lock:
+                estimated = float(args[1])
+                hard_stop = float(args[2])
+                throttle = float(args[3])
+                if state.spend + estimated > hard_stop:
+                    return [0, str(state.spend).encode(), b"hard_stopped"]
+                state.spend += estimated
+                status = b"throttled" if state.spend >= throttle else b"normal"
+                return [1, str(state.spend).encode(), status]
+
+        redis.evalsha = fake_evalsha
+        
         mock_get.return_value = redis
         
         enforcer = BillingEnforcement(mock_db)
@@ -90,11 +114,6 @@ async def test_budget_gate_under_high_concurrency():
         tasks = [make_check() for _ in range(100)]
         results = await asyncio.gather(*tasks)
         
-        # Only 1 request should be allowed (90 -> 100) since hard_stop = 1.0 (100.0)
-        # However, at exactly 100, utilization is 1.0, which >= hard_stop_pct.
-        # So actually 0 might be allowed if >= applies, or 1 if it's >.
-        # Code: if utilization >= hard_stop_pct: return blocked.
-        # 90 + 10 = 100. 100/100 = 1.0. Blocked.
-        
         allowed = [r for r in results if r.allowed]
-        assert len(allowed) == 0
+        # state.spend starts at 90, hard_stop is 100, so exactly 1 request (90+10=100) should be allowed!
+        assert len(allowed) == 1

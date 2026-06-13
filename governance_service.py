@@ -48,23 +48,43 @@ BILLING_RETRY_EXHAUSTED = Counter("billing_retry_exhausted_total", "Total exhaus
 BILLING_DRIFT_DETECTED = Counter("billing_drift_detected", "Drift detected in billing")
 
 def with_retry(max_retries=5, base_delay=0.1, max_delay=2.0):
+    """Exponential-backoff retry decorator.
+
+    Non-transient errors (FatalIntegrityError, HTTPException 4xx) are
+    re-raised immediately without consuming retry budget so that retry
+    storms don't mask root causes and exhaust the counter needlessly.
+    """
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
+            from fastapi import HTTPException as _HTTPException
             retry_count = 0
             while True:
                 try:
                     return await func(*args, **kwargs)
                 except FatalIntegrityError:
+                    # Non-recoverable billing invariant violation — never retry.
                     raise
-                except Exception as e:
+                except _HTTPException as e:
+                    # 4xx client errors are not transient — never retry.
+                    if e.status_code < 500:
+                        raise
                     retry_count += 1
                     if retry_count > max_retries:
-                        logger.error("Retry storm exhausted for %s", func.__name__)
+                        logger.error("Retry storm exhausted for %s (HTTP %s)", func.__name__, e.status_code)
                         BILLING_RETRY_EXHAUSTED.inc()
                         raise
                     delay = min(max_delay, base_delay * (2 ** (retry_count - 1)))
-                    delay *= (0.5 + random.random()) # jitter
+                    delay *= (0.5 + random.random())  # jitter
+                    await asyncio.sleep(delay)
+                except Exception as e:
+                    retry_count += 1
+                    if retry_count > max_retries:
+                        logger.error("Retry storm exhausted for %s: %s", func.__name__, e)
+                        BILLING_RETRY_EXHAUSTED.inc()
+                        raise
+                    delay = min(max_delay, base_delay * (2 ** (retry_count - 1)))
+                    delay *= (0.5 + random.random())  # jitter
                     await asyncio.sleep(delay)
         return wrapper
     return decorator
@@ -644,18 +664,26 @@ class GovernanceService:
         before_q = int(sub.quota_used or 0)
         expected_quota = max(0, before_q + delta)
 
+        # Drift check must happen on in-memory values BEFORE the flush.
+        # Calling db.refresh() after db.flush() re-reads the row from the
+        # database and can pick up writes from concurrent transactions that
+        # are committed between our flush and our refresh, producing a false
+        # positive "drift" even when our own arithmetic is correct.
+        # We hold a SELECT FOR UPDATE lock on this row, so no other
+        # transaction can modify it inside our open transaction — the
+        # in-memory comparison is the authoritative check.
         if delta != 0:
-            sub.quota_used = sub.quota_used + delta
-            await self.db.flush()
-            
-        # Real-time drift check: refresh from DB to see if concurrent transaction modified it
-        await self.db.refresh(sub)
-            
+            sub.quota_used = expected_quota  # assign the pre-calculated value
+
+        # Verify in-memory consistency (catches programming bugs, not concurrent writes)
         if sub.quota_used != expected_quota:
             import shared_state
             await self.db.rollback()
             shared_state.disable_entity(sub.id)
-            logger.critical("BILLING DRIFT DETECTED: expected %s, actual %s for subscription %s", expected_quota, sub.quota_used, sub.id)
+            logger.critical(
+                "BILLING DRIFT DETECTED: expected %s, actual %s for subscription %s",
+                expected_quota, sub.quota_used, sub.id,
+            )
             BILLING_DRIFT_DETECTED.inc()
             raise FatalIntegrityError(f"Billing drift detected on sub {sub.id}")
 

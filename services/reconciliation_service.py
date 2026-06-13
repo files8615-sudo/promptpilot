@@ -139,9 +139,17 @@ async def reconcile_user_wallet(
             "user_id": user_id
         })
         
-        # Automated containment: If drift is severely high, suspend the active subscription
-        if drift > (DRIFT_THRESHOLD_POINTS * 5):
-            logger.critical("CONTAINMENT: Suspending subscription for user_id=%s due to severe drift", user_id)
+        # Automated containment: only suspend if drift is catastrophically large.
+        # The previous threshold (5x = 5 energy points) was far too sensitive and
+        # caused false containment events on normal reconciliation variance.
+        # CONTAINMENT_DRIFT_MULTIPLIER defaults to 1000, meaning drift must
+        # exceed 1000 energy points before a subscription is force-suspended.
+        _containment_multiplier = int(os.getenv("CONTAINMENT_DRIFT_MULTIPLIER", "1000"))
+        if drift > (DRIFT_THRESHOLD_POINTS * _containment_multiplier):
+            logger.critical(
+                "CONTAINMENT: Suspending subscription for user_id=%s due to severe drift=%d",
+                user_id, drift,
+            )
             try:
                 await db.execute(text("""
                     UPDATE subscriptions
@@ -149,7 +157,10 @@ async def reconcile_user_wallet(
                     WHERE user_id = :user_id_int AND active = TRUE
                 """), {"user_id_int": int(user_id)})
             except ValueError:
-                pass  # user_id might not be an integer in some edge cases
+                logger.warning(
+                    "CONTAINMENT skipped for user_id=%s: user_id is not an integer",
+                    user_id,
+                )
         
         await db.commit()
     

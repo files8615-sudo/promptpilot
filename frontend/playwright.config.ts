@@ -67,11 +67,14 @@ export default defineConfig({
     */
   ],
 
-  /* Dev server: auto-start Vite before tests */
+  /* Dev server: start Vite if nothing is already running on 5173.
+     In CI the workflow serves the production build first, so
+     reuseExistingServer:true lets Playwright attach to that process
+     instead of trying to start a second server. */
   webServer: {
     command: 'npm run dev',
     url: 'http://localhost:5173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 30000,
+    reuseExistingServer: true,
+    timeout: 60000,
   },
 });

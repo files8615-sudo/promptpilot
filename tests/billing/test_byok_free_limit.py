@@ -11,6 +11,13 @@ from services.plan_enforcement import enforce_plan, increment_byok_free_counter
 from services.plan_config import BYOK_FREE_MONTHLY_LIMIT, FREE
 from services.redis_client_wrapper import get_redis_wrapper
 
+@pytest.fixture(autouse=True)
+def setup_redis_mock(monkeypatch, fake_redis):
+    import shared_state
+    monkeypatch.setattr(shared_state, "get_cache_redis_client", lambda: fake_redis)
+    # Also reset the wrapper singleton so it picks up the mocked client
+    import services.redis_client_wrapper as rcw
+    rcw._wrapper = None
 
 @pytest.mark.asyncio
 async def test_byok_free_quota_enforcement():

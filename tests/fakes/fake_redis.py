@@ -22,6 +22,46 @@ class FakeRedis:
     def pipeline(self, transaction=False):
         return FakePipeline(self)
 
+    async def xread(self, streams: dict, count: int = None, block: int = None):
+        """
+        Fake implementation of Redis XREAD for testing SSE streams.
+        Returns any stored stream events; if none exist, returns empty list
+        after sleeping if block is provided.
+        """
+        results = []
+        has_matching = False
+        for stream_key, last_id in streams.items():
+            stream_key_str = stream_key if isinstance(stream_key, str) else stream_key.decode()
+            events_key = f"_xstream:{stream_key_str}"
+            raw_events = self.queues.get(events_key, [])
+            matching = [
+                (entry["id"].encode(), entry["data"])
+                for entry in raw_events
+                if entry["id"] > (last_id if isinstance(last_id, str) else last_id.decode())
+            ]
+            if count is not None:
+                matching = matching[:count]
+            if matching:
+                results.append([stream_key if isinstance(stream_key, bytes) else stream_key.encode(), matching])
+                has_matching = True
+        
+        # Prevent tight loops in ASGI tests: yield control if we're supposed to block
+        if not has_matching and block is not None and block > 0:
+            await asyncio.sleep(min(block / 1000.0, 0.1))
+            
+        return results
+
+    async def xadd(self, stream_key: str, fields: dict, maxlen: int = None):
+        """Fake implementation of Redis XADD."""
+        import time as _time
+        entry_id = f"{int(_time.time() * 1000)}-0"
+        events_key = f"_xstream:{stream_key}"
+        q = self.queues.setdefault(events_key, [])
+        q.append({"id": entry_id, "data": fields})
+        if maxlen is not None and len(q) > maxlen:
+            self.queues[events_key] = q[-maxlen:]
+        return entry_id.encode()
+
     async def ttl(self, key: str):
         if key not in self.expiry:
             return -1
@@ -220,7 +260,9 @@ class FakeRedis:
         matched = [k for k in all_keys if fnmatch.fnmatch(k, pattern)]
         return [k.encode() for k in matched]
 
-    async def expire(self, key: str, ttl: int):
+    async def expire(self, key: str, ttl: int, nx: bool = False):
+        if nx and key in self.expiry:
+            return False
         self.expiry[key] = int(ttl)
         return True
 
@@ -480,8 +522,8 @@ class FakePipeline:
         self._commands.append(("delete", (key,)))
         return self
 
-    def expire(self, key: str, ttl: int):
-        self._commands.append(("expire", (key, ttl)))
+    def expire(self, key: str, ttl: int, nx: bool = False):
+        self._commands.append(("expire", (key, ttl, nx)))
         return self
 
     def sadd(self, key: str, value: str):

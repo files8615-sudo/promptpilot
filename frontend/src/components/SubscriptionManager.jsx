@@ -127,7 +127,6 @@ const SubscriptionManager = ({ darkMode, currentPlan }) => {
     const qs = params.toString();
     const next = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
     window.history.replaceState({}, '', next);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /**
@@ -184,7 +183,7 @@ const SubscriptionManager = ({ darkMode, currentPlan }) => {
           return;
         }
 
-        const cleanup = () => { try { ws?.close(); } catch {} };
+        const cleanup = () => { try { ws?.close(); } catch { /* ignore */ } };
 
         ws.onmessage = (evt) => {
           if (signal?.aborted) { cleanup(); resolve('aborted'); return; }

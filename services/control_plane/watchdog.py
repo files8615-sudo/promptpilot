@@ -59,6 +59,21 @@ class ControlPlaneWatchdog:
         if not self._redis:
             return
 
+        # First verify Redis connectivity to distinguish between:
+        #   (a) Redis is offline  → infrastructure issue, log WARNING
+        #   (b) Redis is up but key missing/stale → genuine heartbeat failure, log CRITICAL
+        try:
+            await self._redis.ping()
+            redis_reachable = True
+        except Exception as _ping_exc:
+            logger.warning(
+                "CONTROL_PLANE_HEARTBEAT: Redis unreachable (%s) — "
+                "heartbeat check skipped until Redis recovers",
+                _ping_exc,
+            )
+            self._heartbeat_ok = False
+            return
+
         age = await async_get_heartbeat_age_seconds(self._redis)
         self._heartbeat_age = age
 

@@ -379,7 +379,7 @@ async def get_tenant_from_request(authorization_header: str = None, api_key: str
             if tenant:
                 return tenant
 
-        # 2b. Capability token (locally-issued HS256)
+        # 2b. Capability token (locally-issued HMAC)
         try:
             cap_payload = verify_capability_token(token)
             if cap_payload:
