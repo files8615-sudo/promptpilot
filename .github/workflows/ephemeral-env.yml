@@ -40,11 +40,17 @@ jobs:
       - uses: actions/checkout@v4
 
       # ── GCP auth ─────────────────────────────────────────────────
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/setup-gcloud@v2
       - run: gcloud auth configure-docker --quiet
@@ -242,11 +248,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/get-gke-credentials@v2
         with:
@@ -303,11 +315,17 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/get-gke-credentials@v2
         with:

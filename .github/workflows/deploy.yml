@@ -63,11 +63,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/setup-gcloud@v2
 
@@ -111,11 +117,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/get-gke-credentials@v2
         with:
@@ -163,11 +175,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - id: auth
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: hashicorp/setup-terraform@v3
 

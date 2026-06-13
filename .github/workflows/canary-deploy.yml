@@ -45,10 +45,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
@@ -79,10 +86,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/setup-gcloud@v2
       - run: gcloud auth configure-docker --quiet
@@ -131,10 +145,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
@@ -195,10 +216,17 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install httpx
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
@@ -239,10 +267,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: pip install httpx
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
@@ -280,10 +315,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: pip install httpx
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
@@ -324,10 +366,17 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
       - run: pip install httpx
-      - uses: google-github-actions/auth@v2
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
       - uses: google-github-actions/get-gke-credentials@v2
         with:
           cluster_name: ${{ env.CLUSTER_NAME }}
