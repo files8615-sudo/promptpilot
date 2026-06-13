@@ -11,7 +11,7 @@
  *   - stop() halts the flush timer
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ── Mock rAF (not available in Node) ─────────────────────────────────────────
 let rafCallback = null;

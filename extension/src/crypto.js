@@ -28,6 +28,10 @@ let _derivedKey = null;
 // ── Salt Management ───────────────────────────────────────────────────────────
 
 async function _getOrCreateSalt() {
+  if (typeof chrome === 'undefined' || !chrome.storage) {
+    // Fallback for non-extension environments (e.g., unit tests)
+    return new Uint8Array(16).fill(0x42);
+  }
   const result = await new Promise(resolve =>
     chrome.storage.local.get(SALT_KEY, r => resolve(r || {}))
   );

@@ -274,6 +274,9 @@ describe("auth.js — session is confined to module memory", () => {
           data: { session: FAKE_SESSION },
           error: null,
         }),
+        onAuthStateChange: vi.fn((_cb) => ({
+          data: { subscription: { unsubscribe: vi.fn() } },
+        })),
       },
     };
 
