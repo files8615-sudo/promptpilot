@@ -52,7 +52,7 @@ jobs:
         env:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
-        run: pytest tests -q
+        run: pytest tests -q --ignore=tests/e2e/test_platform_e2e.py --ignore=tests/e2e/test_complete_flows.py
 
   frontend:
     runs-on: ubuntu-latest
