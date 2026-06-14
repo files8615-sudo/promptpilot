@@ -428,8 +428,11 @@ class TestAIRoutingEconomicsEngine:
         assert d.tier == "cheap"
 
     def test_architect_mode_forces_high(self):
+        from services.routing.tier_execution_caps import reset_tier_execution_caps
+        reset_tier_execution_caps()  # Clear test pollution
         engine = self._engine()
         d = engine.decide(self._req(mode="architect", plan_code="pro_plus"))
+        print(f"DEBUG: tier={d.tier}, reason={d.routing_reason}")
         assert d.tier == "high"
 
     def test_free_plan_caps_at_cheap(self):

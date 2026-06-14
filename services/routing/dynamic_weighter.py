@@ -214,12 +214,13 @@ class DynamicWeighter:
             # Circuit open → zero weight
             if not eligible:
                 raw = 0.0
-
-            # ── EMA smoothing: blend with previous raw weight to damp oscillation ──
-            prev_raw = _prev_raw_weights.get(f"{spec.provider_id}:{model_id}", raw)
-            alpha = self._config.weight_ema_alpha
-            smoothed_raw = alpha * raw + (1.0 - alpha) * prev_raw
-            _prev_raw_weights[f"{spec.provider_id}:{model_id}"] = smoothed_raw
+                smoothed_raw = 0.0  # Skip EMA for ineligible providers
+            else:
+                # ── EMA smoothing: blend with previous raw weight to damp oscillation ──
+                prev_raw = _prev_raw_weights.get(f"{spec.provider_id}:{model_id}", raw)
+                alpha = self._config.weight_ema_alpha
+                smoothed_raw = alpha * raw + (1.0 - alpha) * prev_raw
+                _prev_raw_weights[f"{spec.provider_id}:{model_id}"] = smoothed_raw
 
             weighted.append(WeightedProvider(
                 provider_id=spec.provider_id,

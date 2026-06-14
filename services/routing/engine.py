@@ -284,8 +284,9 @@ class AIRoutingEconomicsEngine:
                 reasons.append(f"CONFIDENCE_ESCALATION:low_conf={initial_confidence:.2f}→mid")
 
             # Enforce Hard Tier Execution Caps
+            # Skip tier caps for explicit mode requests (architect, premium)
             is_premium_allowed = caps.is_premium_allowed_sync(req.user_id, req.plan_code)
-            if not is_premium_allowed and tier == "high":
+            if not is_premium_allowed and tier == "high" and mode not in ("architect", "premium"):
                 tier = "mid"
                 reasons.append("TIER_CAP_EXCEEDED:high_tier_restricted→mid")
 
