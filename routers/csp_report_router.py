@@ -98,23 +98,25 @@ async def process_csp_report(request: Request) -> None:
     Receives and parses browser-generated CSP violation reports.
     Applies payload size caps, rate limiting, and duplication filters.
     """
+    from fastapi import HTTPException
+    
     # 1. Size limiting (cap at 8KB to prevent memory exhaustion)
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > 8192:
         logger.warning("CSP Telemetry: Blocked oversized payload. Size: %s bytes", content_length)
-        return Response(status_code=400, content="Payload too large")
+        raise HTTPException(status_code=400, detail="Payload too large")
 
     body = await request.body()
     if len(body) > 8192:
         logger.warning("CSP Telemetry: Blocked oversized payload. Body size: %d bytes", len(body))
-        return Response(status_code=400, content="Payload too large")
+        raise HTTPException(status_code=400, detail="Payload too large")
 
     # 2. Token Bucket Rate Limiter
     client_ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "unknown")
     if is_rate_limited(client_ip):
         CSP_VIOLATIONS_STATS["abuse_alerts"] += 1
         logger.warning("CSP Telemetry: Rate limit exceeded for client IP '%s'. Dropping report.", client_ip)
-        return Response(status_code=429, content="Too Many Requests")
+        raise HTTPException(status_code=429, detail="Too Many Requests")
 
     # 3. Payload Parsing & Schema Validation
     try:
@@ -122,7 +124,7 @@ async def process_csp_report(request: Request) -> None:
         payload = CSPReportPayload.model_validate(data)
     except Exception as exc:
         logger.warning("CSP Telemetry: Malformed payload parsed. Error: %s", exc)
-        return Response(status_code=400, content="Malformed JSON or schema validation error")
+        raise HTTPException(status_code=400, detail="Malformed JSON or schema validation error")
 
     report = payload.csp_report
 
