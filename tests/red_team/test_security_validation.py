@@ -53,10 +53,13 @@ def test_service_auth_replay_protection(client, monkeypatch):
     monkeypatch.setattr(zero_trust_auth.ReplayGuard, "check_and_mark", patched_check_and_mark)
 
     # Mock zero-trust JWT validation decoding
+    async def fake_decode(self, token):
+        return {"sub": "user-123", "jti": "unique-uuid-123", "exp": 9999999999, "iat": 1, "plan": "pro", "tenant_id": "test-tenant"}
+        
     monkeypatch.setattr(
         zero_trust_auth.JWTValidator,
         "decode",
-        lambda self, token: {"sub": "user-123", "jti": "unique-uuid-123", "exp": 9999999999, "iat": 1, "plan": "pro", "tenant_id": "test-tenant"},
+        fake_decode,
     )
 
     # Mock general auth token verification to include tenant context

@@ -749,7 +749,7 @@ class ZeroTrustMiddleware(BaseHTTPMiddleware):
 
             elif auth_header.startswith("Bearer "):
                 token = auth_header[7:]
-                claims = await self._jwt_validator.decode(token)
+                claims = await self._maybe_await(self._jwt_validator.decode(token))
                 jti = claims.get("jti")
                 if not jti:
                     raise HTTPException(401, "JWT missing jti claim")

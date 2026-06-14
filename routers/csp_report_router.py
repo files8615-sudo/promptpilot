@@ -93,7 +93,7 @@ def is_duplicate(blocked_uri: str, violated_directive: str) -> bool:
 
 
 @router.post("/security/csp-report", status_code=status.HTTP_204_NO_CONTENT)
-async def process_csp_report(request: Request):
+async def process_csp_report(request: Request) -> None:
     """
     Receives and parses browser-generated CSP violation reports.
     Applies payload size caps, rate limiting, and duplication filters.
@@ -130,7 +130,7 @@ async def process_csp_report(request: Request):
     if is_duplicate(report.blocked_uri, report.violated_directive):
         CSP_VIOLATIONS_STATS["duplicated_suppressed"] += 1
         # Suppress critical alert logging but return successfully
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return
 
     # Structure logging payload
     log_data = {
@@ -152,8 +152,6 @@ async def process_csp_report(request: Request):
 
     # 5. Side-channel Mitigation: Jitter (10ms - 50ms random timing delay)
     await asyncio.sleep(random.uniform(0.010, 0.050))
-
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def get_csp_violations_stats():

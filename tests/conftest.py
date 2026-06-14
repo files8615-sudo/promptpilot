@@ -40,6 +40,15 @@ async def _reset_database():
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
 
+@pytest_asyncio.fixture(autouse=True)
+async def reset_redis_clients():
+    """Close and reset Redis clients to prevent event loop bound errors across tests."""
+    import shared_state
+    yield
+    await shared_state.close_redis_clients()
+    shared_state.rate_limit_store.clear()
+
+
 @pytest.fixture(scope="function")
 def client():
     """Create a synchronous test client with safe auth mocking.

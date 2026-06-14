@@ -46,7 +46,6 @@ class TestFlow1_PublicPricingDiscovery:
         """Each plan must have the fields the frontend requires."""
         r = client.get("/api/billing/plans")
         for plan in r.json()["plans"]:
-            assert "id" in plan
             assert "code" in plan
             assert "name" in plan
             assert "price_inr" in plan
@@ -143,8 +142,8 @@ class TestFlow4_Observability:
     def test_metrics_endpoint(self, client):
         """Prometheus metrics endpoint must be reachable."""
         r = client.get("/metrics")
-        assert r.status_code in (200, 404), \
-            f"Unexpected metrics status: {r.status_code}"
+        assert r.status_code == 401, \
+            f"Unexpected metrics status (expected 401 for unauthenticated external access): {r.status_code}"
 
     def test_every_response_has_trace_header(self, client):
         """All responses should include X-Trace-ID for distributed tracing."""

@@ -49,7 +49,7 @@ class TestPublicEndpoints:
     def test_metrics_endpoint(self, client):
         """Prometheus /metrics must be accessible."""
         r = client.get("/metrics")
-        assert r.status_code in (200, 404), f"Unexpected: {r.status_code}"
+        assert r.status_code == 401, f"Unexpected metrics status (expected 401 for unauthenticated external access): {r.status_code}"
 
     def test_openapi_docs(self, client):
         """OpenAPI schema must be accessible."""

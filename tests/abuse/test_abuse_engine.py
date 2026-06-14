@@ -25,6 +25,8 @@ from services.abuse.abuse_engine import AbuseEngine, AbuseCheckInput, DEVICE_FAR
 @pytest.fixture
 def engine():
     e = AbuseEngine()
+    # Inject MockRedis for tests to avoid fail-open behavior
+    e._redis = MockRedis()
     return e
 
 
