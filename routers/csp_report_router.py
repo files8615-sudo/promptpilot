@@ -92,13 +92,16 @@ def is_duplicate(blocked_uri: str, violated_directive: str) -> bool:
     return False
 
 
-@router.post("/security/csp-report", status_code=status.HTTP_204_NO_CONTENT)
-async def process_csp_report(request: Request) -> None:
+@router.post("/security/csp-report")
+async def process_csp_report(request: Request, response: Response):
     """
     Receives and parses browser-generated CSP violation reports.
     Applies payload size caps, rate limiting, and duplication filters.
     """
     from fastapi import HTTPException
+    
+    # Set default success status
+    response.status_code = status.HTTP_204_NO_CONTENT
     
     # 1. Size limiting (cap at 8KB to prevent memory exhaustion)
     content_length = request.headers.get("content-length")
