@@ -36,6 +36,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+from services.redis_client_wrapper import get_redis_wrapper
+
 logger = logging.getLogger(__name__)
 
 # Configurable thresholds
@@ -99,7 +101,6 @@ class AbuseEngine:
             details: dict = {}
 
             # Check Redis connection wrapper availability
-            from services.redis_client_wrapper import get_redis_wrapper
             wrapper = get_redis_wrapper()
             if not wrapper.health.is_available:
                 from secure_config import get_secure_config
