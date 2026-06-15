@@ -55,11 +55,9 @@ jobs:
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
         run: |
           # Only run core tests that we verified pass locally
-          # NOTE: tests/auth listed as individual files to avoid collision with top-level auth.py module
+          # NOTE: tests/auth renamed to tests/test_auth to avoid collision with top-level auth.py
           pytest \
-            tests/auth/test_api_key_middleware.py \
-            tests/auth/test_auth_security_suite.py \
-            tests/auth/test_p2_service_auth.py \
+            tests/test_auth \
             tests/billing \
             tests/routing \
             tests/payments \
