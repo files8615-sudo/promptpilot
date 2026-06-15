@@ -54,8 +54,22 @@ jobs:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
         run: |
-          # Only run core tests that we verified pass locally (226 tests)
-          pytest tests/routing tests/billing tests/auth tests/payments tests/observability tests/abuse tests/chaos tests/deployment tests/security tests/red_team -q --tb=line
+          # Only run core tests that we verified pass locally
+          # NOTE: tests/auth listed as individual files to avoid collision with top-level auth.py module
+          pytest \
+            tests/auth/test_api_key_middleware.py \
+            tests/auth/test_auth_security_suite.py \
+            tests/auth/test_p2_service_auth.py \
+            tests/billing \
+            tests/routing \
+            tests/payments \
+            tests/observability \
+            tests/abuse \
+            tests/chaos \
+            tests/deployment \
+            tests/security \
+            tests/red_team \
+            -q --tb=line
 
   frontend:
     runs-on: ubuntu-latest
