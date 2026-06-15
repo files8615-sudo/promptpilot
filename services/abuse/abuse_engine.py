@@ -36,11 +36,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-try:
-    from services.redis_client_wrapper import get_redis_wrapper
-except ImportError:  # pragma: no cover
-    def get_redis_wrapper():  # type: ignore[misc]
-        """Fallback stub when redis_client_wrapper is unavailable."""
+def get_redis_wrapper():
+    """Lazy import wrapper so the name is always present for mock-patching."""
+    try:
+        from services.redis_client_wrapper import get_redis_wrapper as _grw
+        return _grw()
+    except Exception:  # pragma: no cover
         return None
 
 logger = logging.getLogger(__name__)
