@@ -40,7 +40,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -305,7 +304,7 @@ async def refresh_token(body: TokenRefreshRequest, request: Request) -> TokenRef
 
 # ── Token Revoke ──────────────────────────────────────────────────────────────
 
-@router.post("/token/revoke", status_code=204, response_class=Response)
+@router.post("/token/revoke", status_code=204)
 async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
     """
     Revoke a session / refresh token via Supabase Admin API.
