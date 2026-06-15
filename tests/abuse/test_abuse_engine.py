@@ -82,7 +82,7 @@ class TestAbuseScoring:
         """Normal user with fresh device should pass all checks."""
         redis = MockRedis()
         engine._redis = redis
-        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+        with patch("services.redis_client_wrapper.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
             result = await engine.check(AbuseCheckInput(
                 user_id="u1",
                 device_hash="clean_device",
@@ -99,7 +99,7 @@ class TestAbuseScoring:
         redis = MockRedis()
         engine._redis = redis
         redis._sets["device_accounts:evil_device"] = {f"user_{j}" for j in range(DEVICE_FARM_LIMIT + 2)}
-        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+        with patch("services.redis_client_wrapper.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
             result = await engine.check(AbuseCheckInput(
                 user_id="u_new",
                 device_hash="evil_device",
@@ -112,7 +112,7 @@ class TestAbuseScoring:
     async def test_vpn_new_account_flagged(self, engine):
         redis = MockRedis()
         engine._redis = redis
-        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+        with patch("services.redis_client_wrapper.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
             result = await engine.check(AbuseCheckInput(
                 user_id="u_vpn",
                 device_hash="vpn_dev",
@@ -128,7 +128,7 @@ class TestAbuseScoring:
         redis = MockRedis()
         engine._redis = redis
         redis._counters["promo_uses:promo_device:LAUNCH50"] = 2
-        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+        with patch("services.redis_client_wrapper.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
             result = await engine.check(AbuseCheckInput(
                 user_id="u_promo",
                 device_hash="promo_device",
@@ -145,7 +145,7 @@ class TestAbuseScoring:
         for i in range(10):
             redis._sets.setdefault("device_accounts:max_risk", set()).add(f"u{i}")
         redis._counters["promo_uses:max_risk:CODE"] = 5
-        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+        with patch("services.redis_client_wrapper.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
             result = await engine.check(AbuseCheckInput(
                 user_id="umax",
                 device_hash="max_risk",
