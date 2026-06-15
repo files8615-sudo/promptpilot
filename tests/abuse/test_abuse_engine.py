@@ -22,14 +22,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from services.abuse.abuse_engine import AbuseEngine, AbuseCheckInput, DEVICE_FARM_LIMIT
 
 
-@pytest.fixture
-def engine():
-    e = AbuseEngine()
-    # Inject MockRedis for tests to avoid fail-open behavior
-    e._redis = MockRedis()
-    return e
-
-
 class MockRedis:
     """In-memory Redis mock for testing."""
 
@@ -70,19 +62,33 @@ class MockRedis:
         return self
 
 
+def _make_healthy_wrapper(mock_redis: MockRedis):
+    """Return a fake redis wrapper that reports healthy and returns our MockRedis."""
+    wrapper = MagicMock()
+    wrapper.health.is_available = True
+    wrapper.get_raw_client = MagicMock(return_value=mock_redis)
+    return wrapper
+
+
+@pytest.fixture
+def engine():
+    e = AbuseEngine()
+    return e
+
+
 class TestAbuseScoring:
     @pytest.mark.asyncio
     async def test_clean_user_is_allowed(self, engine):
         """Normal user with fresh device should pass all checks."""
         redis = MockRedis()
         engine._redis = redis
-
-        result = await engine.check(AbuseCheckInput(
-            user_id="u1",
-            device_hash="clean_device",
-            account_age_seconds=30 * 86400,
-            event_type="request",
-        ))
+        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+            result = await engine.check(AbuseCheckInput(
+                user_id="u1",
+                device_hash="clean_device",
+                account_age_seconds=30 * 86400,
+                event_type="request",
+            ))
         assert result.allowed is True
         assert result.action == "allow"
         assert result.risk_score < 40
@@ -92,15 +98,13 @@ class TestAbuseScoring:
         """Device with 5+ accounts should trigger farming signal."""
         redis = MockRedis()
         engine._redis = redis
-        # Simulate 5 accounts on same device
-        for i in range(DEVICE_FARM_LIMIT + 2):
-            redis._sets["device_accounts:evil_device"] = {f"user_{j}" for j in range(DEVICE_FARM_LIMIT + 2)}
-
-        result = await engine.check(AbuseCheckInput(
-            user_id="u_new",
-            device_hash="evil_device",
-            event_type="request",
-        ))
+        redis._sets["device_accounts:evil_device"] = {f"user_{j}" for j in range(DEVICE_FARM_LIMIT + 2)}
+        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+            result = await engine.check(AbuseCheckInput(
+                user_id="u_new",
+                device_hash="evil_device",
+                event_type="request",
+            ))
         assert any("multi_account_farm" in s for s in result.signals)
         assert result.risk_score >= 35
 
@@ -108,14 +112,14 @@ class TestAbuseScoring:
     async def test_vpn_new_account_flagged(self, engine):
         redis = MockRedis()
         engine._redis = redis
-
-        result = await engine.check(AbuseCheckInput(
-            user_id="u_vpn",
-            device_hash="vpn_dev",
-            is_vpn=True,
-            account_age_seconds=300,    # 5 minutes old
-            event_type="request",
-        ))
+        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+            result = await engine.check(AbuseCheckInput(
+                user_id="u_vpn",
+                device_hash="vpn_dev",
+                is_vpn=True,
+                account_age_seconds=300,
+                event_type="request",
+            ))
         assert "vpn_new_account_combo" in result.signals
         assert result.risk_score >= 20
 
@@ -123,15 +127,14 @@ class TestAbuseScoring:
     async def test_promo_abuse_on_same_device(self, engine):
         redis = MockRedis()
         engine._redis = redis
-        # Mark promo as already used on this device
         redis._counters["promo_uses:promo_device:LAUNCH50"] = 2
-
-        result = await engine.check(AbuseCheckInput(
-            user_id="u_promo",
-            device_hash="promo_device",
-            event_type="promo_use",
-            promo_code="LAUNCH50",
-        ))
+        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+            result = await engine.check(AbuseCheckInput(
+                user_id="u_promo",
+                device_hash="promo_device",
+                event_type="promo_use",
+                promo_code="LAUNCH50",
+            ))
         assert any("promo_abuse" in s for s in result.signals)
         assert result.risk_score >= 40
 
@@ -139,19 +142,18 @@ class TestAbuseScoring:
     async def test_high_risk_is_blocked(self, engine):
         redis = MockRedis()
         engine._redis = redis
-        # Inject max-risk conditions: farm + promo abuse + vpn
         for i in range(10):
             redis._sets.setdefault("device_accounts:max_risk", set()).add(f"u{i}")
         redis._counters["promo_uses:max_risk:CODE"] = 5
-
-        result = await engine.check(AbuseCheckInput(
-            user_id="umax",
-            device_hash="max_risk",
-            is_vpn=True,
-            account_age_seconds=100,
-            event_type="promo_use",
-            promo_code="CODE",
-        ))
+        with patch("services.abuse.abuse_engine.get_redis_wrapper", return_value=_make_healthy_wrapper(redis)):
+            result = await engine.check(AbuseCheckInput(
+                user_id="umax",
+                device_hash="max_risk",
+                is_vpn=True,
+                account_age_seconds=100,
+                event_type="promo_use",
+                promo_code="CODE",
+            ))
         assert result.allowed is False
         assert result.action in ("captcha", "disable_streaming", "block")
 

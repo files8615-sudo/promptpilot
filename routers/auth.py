@@ -292,7 +292,7 @@ async def refresh_token(request: Request, response: Response):
     )
 
 
-@router.post("/logout", status_code=204)
+@router.post("/logout", status_code=204, response_class=Response)
 async def logout(request: Request, response: Response):
     """Revoke all tokens and sessions. Global logout across all clients."""
     store = get_secure_token_store()

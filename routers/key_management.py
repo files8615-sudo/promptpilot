@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -150,7 +150,7 @@ async def list_keys(
     ]
 
 
-@router.delete("/{prefix}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{prefix}", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)
 async def revoke_key(
     prefix:  str,
     db:      AsyncSession = Depends(get_db),

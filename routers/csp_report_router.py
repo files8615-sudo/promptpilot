@@ -97,11 +97,12 @@ async def process_csp_report(request: Request, response: Response):
     """
     Receives and parses browser-generated CSP violation reports.
     Applies payload size caps, rate limiting, and duplication filters.
+    Returns 204 No Content on success (set via response object).
     """
     from fastapi import HTTPException
-    
-    # Set default success status
-    response.status_code = status.HTTP_204_NO_CONTENT
+
+    # Set success status to 204 No Content
+    response.status_code = 204
     
     # 1. Size limiting (cap at 8KB to prevent memory exhaustion)
     content_length = request.headers.get("content-length")

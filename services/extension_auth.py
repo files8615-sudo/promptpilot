@@ -304,7 +304,7 @@ async def refresh_token(body: TokenRefreshRequest, request: Request) -> TokenRef
 
 # ── Token Revoke ──────────────────────────────────────────────────────────────
 
-@router.post("/token/revoke", status_code=204)
+@router.post("/token/revoke", status_code=204, response_class=Response)
 async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
     """
     Revoke a session / refresh token via Supabase Admin API.
