@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -304,8 +304,8 @@ async def refresh_token(body: TokenRefreshRequest, request: Request) -> TokenRef
 
 # ── Token Revoke ──────────────────────────────────────────────────────────────
 
-@router.post("/token/revoke", status_code=204, response_class=Response)
-async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
+@router.post("/token/revoke", status_code=204, response_class=Response, response_model=None)
+async def revoke_token(body: TokenRevokeRequest, request: Request) -> Response:
     """
     Revoke a session / refresh token via Supabase Admin API.
     Called when the user logs out of the VS Code extension, Chrome extension, or CLI.
@@ -314,7 +314,7 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
     service_role_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
     if not supabase_url or not service_role_key:
-        return  # Best-effort — log and continue
+        return Response(status_code=204)  # Best-effort — log and continue
 
     try:
         import httpx
@@ -344,6 +344,8 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
 
     except Exception as exc:
         logger.warning("token_revoke.error (non-fatal): %s", exc)
+
+    return Response(status_code=204)
 
 
 # ── Auth Status ───────────────────────────────────────────────────────────────
