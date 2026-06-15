@@ -304,8 +304,8 @@ async def refresh_token(body: TokenRefreshRequest, request: Request) -> TokenRef
 
 # ── Token Revoke ──────────────────────────────────────────────────────────────
 
-@router.post("/token/revoke", status_code=204)
-async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
+@router.post("/token/revoke")
+async def revoke_token(body: TokenRevokeRequest, request: Request) -> dict:
     """
     Revoke a session / refresh token via Supabase Admin API.
     Called when the user logs out of the VS Code extension, Chrome extension, or CLI.
@@ -314,7 +314,7 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
     service_role_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
     if not supabase_url or not service_role_key:
-        return  # Best-effort — log and continue
+        return {"revoked": False, "reason": "not_configured"}
 
     try:
         import httpx
@@ -324,7 +324,6 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
             transport=SSRFSafeAsyncTransport(), timeout=10.0,
         ) as client:
             if body.session_id:
-                # Revoke specific session via admin API
                 await client.delete(
                     f"{supabase_url}/auth/v1/admin/users/{body.session_id}/sessions",
                     headers={
@@ -333,7 +332,6 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
                     },
                 )
             elif body.refresh_token:
-                # Logout via public API
                 await client.post(
                     f"{supabase_url}/auth/v1/logout",
                     headers={"apikey": os.getenv("SUPABASE_ANON_KEY", "")},
@@ -341,9 +339,11 @@ async def revoke_token(body: TokenRevokeRequest, request: Request) -> None:
                 )
 
         logger.info("token_revoke.success session_id=%s", body.session_id)
+        return {"revoked": True}
 
     except Exception as exc:
         logger.warning("token_revoke.error (non-fatal): %s", exc)
+        return {"revoked": False, "reason": str(exc)}
 
 
 # ── Auth Status ───────────────────────────────────────────────────────────────
