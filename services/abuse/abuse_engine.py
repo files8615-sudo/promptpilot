@@ -38,6 +38,12 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+
+def get_redis_wrapper():
+    from services.redis_client_wrapper import get_redis_wrapper as _get_redis_wrapper
+    return _get_redis_wrapper()
+
+
 # Configurable thresholds
 DEVICE_FARM_LIMIT        = int(os.getenv("ABUSE_DEVICE_ACCOUNT_LIMIT", "3"))   # max accounts per device
 PROMO_USE_LIMIT_PER_DEV  = int(os.getenv("ABUSE_PROMO_PER_DEVICE", "1"))
@@ -99,7 +105,6 @@ class AbuseEngine:
             details: dict = {}
 
             # Check Redis connection wrapper availability
-            from services.redis_client_wrapper import get_redis_wrapper
             wrapper = get_redis_wrapper()
             if not wrapper.health.is_available:
                 from secure_config import get_secure_config
