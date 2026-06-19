@@ -49,26 +49,26 @@ globalThis.chrome = {
 
 // ── Mock auth.js ──────────────────────────────────────────────────────────────
 const mockRefreshSession = vi.fn();
-vi.mock('../src/auth.js', () => ({
-  supabase: { auth: { refreshSession: mockRefreshSession, signOut: vi.fn() } },
+vi.mock('../../src/auth.js', () => ({
+  supabase: { auth: { refreshSession: mockRefreshSession, signOut: vi.fn().mockResolvedValue({ error: null }) } },
 }));
 
 // ── Mock crypto.js ────────────────────────────────────────────────────────────
-vi.mock('../src/crypto.js', () => ({
+vi.mock('../../src/crypto.js', () => ({
   encryptObject: vi.fn(obj => Promise.resolve(JSON.stringify(obj))),
   decryptObject: vi.fn(str => Promise.resolve(JSON.parse(str))),
   evictKey:      vi.fn(),
 }));
 
 // ── Mock browser.js ───────────────────────────────────────────────────────────
-vi.mock('../src/browser.js', () => ({
+vi.mock('../../src/browser.js', () => ({
   storageGet:    vi.fn(() => Promise.resolve({})),
   storageSet:    vi.fn(() => Promise.resolve()),
   storageRemove: vi.fn(() => Promise.resolve()),
 }));
 
 // ── Import after mocks ────────────────────────────────────────────────────────
-const { AuthState } = await import('../src/authBroker.js');
+const { AuthState } = await import('../../src/authBroker.js');
 
 // ── Test Helpers ──────────────────────────────────────────────────────────────
 function makeSession(offsetSec = 3600) {
@@ -82,7 +82,7 @@ function makeSession(offsetSec = 3600) {
 async function freshBroker() {
   // Re-import to get a fresh singleton
   vi.resetModules();
-  const mod = await import('../src/authBroker.js');
+  const mod = await import('../../src/authBroker.js');
   return mod.authBroker;
 }
 
@@ -138,12 +138,16 @@ describe('AuthFSMBroker', () => {
   });
 
   it('transitions to FAILED after all retry attempts exhausted', async () => {
+    vi.useFakeTimers();
     const broker = await freshBroker();
     await broker.setSession(makeSession(30));
     mockRefreshSession.mockResolvedValue({ data: null, error: new Error('refresh_token_not_found') });
 
-    await broker.getToken();
+    const p = broker.getToken();
+    await vi.runAllTimersAsync();
+    await p;
     expect(broker.state).toBe(AuthState.FAILED);
+    vi.useRealTimers();
   });
 
   it('clears session and transitions to UNAUTHENTICATED on clearSession()', async () => {

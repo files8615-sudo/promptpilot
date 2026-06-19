@@ -34,6 +34,9 @@ describe("Token Expiration Handling", () => {
         refreshSession: vi.fn().mockResolvedValue({ data: { session: FRESH_SESSION }, error: null }),
         signInWithPassword: vi.fn().mockResolvedValue({ data: { session: EXPIRED_SESSION }, error: null }),
         signOut: vi.fn().mockResolvedValue({ error: null }),
+        onAuthStateChange: vi.fn(() => ({
+          data: { subscription: { unsubscribe: vi.fn() } },
+        })),
       }
     };
 

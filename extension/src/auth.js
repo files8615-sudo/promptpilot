@@ -37,13 +37,24 @@ export const supabase = hasSupabaseConfig
 
 let cachedSession = null;
 
-if (supabase) {
-  supabase.auth.onAuthStateChange((event, session) => {
-    cachedSession = session;
-    const token = session?.access_token || null;
-    if (typeof chrome !== "undefined" && chrome.storage) {
+function setCachedSession(session) {
+  cachedSession = session;
+  const token = session?.access_token || null;
+  if (typeof chrome !== "undefined") {
+    if (chrome.storage?.local) {
       chrome.storage.local.set({ pi_access_token: token });
     }
+    if (chrome.runtime?.sendMessage) {
+      try {
+        chrome.runtime.sendMessage({ type: "auth.session.set", token });
+      } catch { /* ignore */ }
+    }
+  }
+}
+
+if (supabase) {
+  supabase.auth.onAuthStateChange((event, session) => {
+    setCachedSession(session);
   });
 }
 
@@ -51,6 +62,7 @@ export async function signIn(email, password) {
   if (!supabase) throw new Error(authConfigError);
   const { data, error } = await supabase.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  setCachedSession(data.session);
   return data.session;
 }
 
@@ -58,6 +70,7 @@ export async function signUp(email, password) {
   if (!supabase) throw new Error(authConfigError);
   const { data, error } = await supabase.auth.signUp({ email, password });
   if (error) throw error;
+  setCachedSession(data.session);
   return data.session;
 }
 
@@ -103,7 +116,9 @@ export async function signInWithGoogle() {
         refresh_token
       });
       if (sessionError) throw sessionError;
-      return await refreshAndGetSession();
+      const session = await refreshAndGetSession();
+      setCachedSession(session);
+      return session;
     } else {
       throw new Error("Failed to parse tokens from Google Auth callback");
     }
@@ -115,13 +130,39 @@ export async function signInWithGoogle() {
 export async function signOut() {
   if (!supabase) return;
   await supabase.auth.signOut();
+  setCachedSession(null);
 }
 
 export async function refreshAndGetSession() {
   if (!supabase) return null;
+
+  if (cachedSession) {
+    const isExpired = cachedSession.expires_at && (cachedSession.expires_at < (Date.now() / 1000));
+    if (isExpired) {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (error || !data.session) {
+        setCachedSession(null);
+        return null;
+      }
+      setCachedSession(data.session);
+      return data.session;
+    }
+    return cachedSession;
+  }
+
   const { data, error } = await supabase.auth.getSession();
-  if (error || !data.session) return null;
-  return data.session;
+  if (error || !data.session) {
+    setCachedSession(null);
+    return null;
+  }
+
+  const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+  if (refreshError || !refreshData.session) {
+    setCachedSession(null);
+    return null;
+  }
+  setCachedSession(refreshData.session);
+  return refreshData.session;
 }
 
 export function getInMemorySession() {

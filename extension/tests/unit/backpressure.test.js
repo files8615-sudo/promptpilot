@@ -22,7 +22,7 @@ globalThis.cancelAnimationFrame  = vi.fn(() => { rafCallback = null; });
 // Each test creates its own queue instance to avoid state leakage
 async function makeQueue() {
   vi.resetModules();
-  const mod = await import('../src/backpressure.js');
+  const mod = await import('../../src/backpressure.js');
   return mod.eventQueue;
 }
 

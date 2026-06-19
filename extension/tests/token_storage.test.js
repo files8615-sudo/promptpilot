@@ -433,6 +433,13 @@ describe("XSS simulation — postMessage cannot reach extension token", () => {
             data: { session: FAKE_SESSION },
             error: null,
           }),
+          onAuthStateChange: vi.fn(() => ({
+            data: { subscription: { unsubscribe: vi.fn() } },
+          })),
+          getSession: vi.fn().mockResolvedValue({
+            data: { session: FAKE_SESSION },
+            error: null,
+          }),
         },
       })),
     }));
@@ -551,14 +558,17 @@ describe("crypto.js — AES-GCM encrypted blobs are opaque to XSS read", () => {
     const { encrypt, decrypt } = await import("../src/crypto.js");
     const blob = await encrypt(JSON.stringify({ access_token: FAKE_JWT }));
 
-    // Attacker flips a byte in the ciphertext
-    const raw = atob(blob);
-    const tampered = btoa(
-      raw.slice(0, 20) + String.fromCharCode(raw.charCodeAt(20) ^ 0xff) + raw.slice(21)
+    // Attacker parses the JSON envelope and flips a byte in the base64 data field
+    const env = JSON.parse(blob);
+    const rawData = atob(env.data);
+    const tamperedData = btoa(
+      rawData.slice(0, 20) + String.fromCharCode(rawData.charCodeAt(20) ^ 0xff) + rawData.slice(21)
     );
+    env.data = tamperedData;
+    const tamperedBlob = JSON.stringify(env);
 
-    const result = await decrypt(tampered);
-    expect(result).toBeNull(); // GCM authentication tag fails → no output
+    // GCM authentication tag fails → decrypt throws an error
+    await expect(decrypt(tamperedBlob)).rejects.toThrow();
   });
 
   it("different session invocations produce different ciphertexts (random IV)", async () => {
@@ -623,6 +633,9 @@ describe("store.js — offline history is AES-GCM encrypted at rest", () => {
             data: { session: null },
             error: null,
           }),
+          onAuthStateChange: vi.fn(() => ({
+            data: { subscription: { unsubscribe: vi.fn() } },
+          })),
         },
       })),
     }));
@@ -674,14 +687,20 @@ describe("store.js — offline history is AES-GCM encrypted at rest", () => {
     const stored = chromeMock.storage._inspect();
     const historyBlob = stored["pi_local_prompts_history"];
 
-    // historyBlob should be a string (base64-encoded AES-GCM ciphertext)
+    // historyBlob should be a string (JSON string of envelope)
     if (historyBlob !== undefined) {
       expect(typeof historyBlob).toBe("string");
       // Must NOT contain the raw prompt text
       expect(historyBlob).not.toContain("Sensitive prompt");
       expect(historyBlob).not.toContain("sk-abc123");
-      // Must NOT be valid JSON (it's encrypted)
-      expect(() => JSON.parse(historyBlob)).toThrow();
+      
+      // Parse the JSON envelope and check the encrypted data
+      const env = JSON.parse(historyBlob);
+      expect(env.v).toBe(1);
+      expect(env.kid).toBe('pbkdf2-aesgcm-v1');
+      expect(env.data).toBeDefined();
+      // The data itself (ciphertext) must NOT be valid JSON
+      expect(() => JSON.parse(atob(env.data))).toThrow();
     }
   });
 

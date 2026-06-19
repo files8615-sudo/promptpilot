@@ -10,7 +10,7 @@
  *   - Loads cached policy on start
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ── Mock Chrome ───────────────────────────────────────────────────────────────
 const storageData = {};
@@ -47,8 +47,13 @@ async function makeKillSwitch() {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 describe('KillSwitch', () => {
   beforeEach(() => {
+    vi.useFakeTimers();
     vi.clearAllMocks();
     Object.keys(storageData).forEach(k => delete storageData[k]);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('revokes matching capabilities when disabled_features are returned', async () => {
@@ -57,7 +62,9 @@ describe('KillSwitch', () => {
       json: () => Promise.resolve({ disabled_features: ['telemetry', 'swarm'], kill_all: false }),
     });
     const ks = await makeKillSwitch();
-    await ks._poll();
+    const p = ks._poll();
+    await vi.runAllTimersAsync();
+    await p;
     expect(mockRevokeMany).toHaveBeenCalledWith(
       expect.arrayContaining(['telemetry', 'swarmExecution']),
       'killSwitch'
@@ -70,7 +77,9 @@ describe('KillSwitch', () => {
       json: () => Promise.resolve({ kill_all: true }),
     });
     const ks = await makeKillSwitch();
-    await ks._poll();
+    const p = ks._poll();
+    await vi.runAllTimersAsync();
+    await p;
     expect(mockRevokeMany).toHaveBeenCalledWith(
       expect.arrayContaining(['telemetry', 'swarmExecution', 'remoteExecution']),
       'killSwitch:kill_all'

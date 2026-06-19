@@ -50,7 +50,7 @@ globalThis.chrome = {
 // ── Mock auth.js ──────────────────────────────────────────────────────────────
 const mockRefreshSession = vi.fn();
 vi.mock('../src/auth.js', () => ({
-  supabase: { auth: { refreshSession: mockRefreshSession, signOut: vi.fn() } },
+  supabase: { auth: { refreshSession: mockRefreshSession, signOut: vi.fn().mockResolvedValue({ error: null }) } },
 }));
 
 // ── Mock crypto.js ────────────────────────────────────────────────────────────
@@ -138,12 +138,16 @@ describe('AuthFSMBroker', () => {
   });
 
   it('transitions to FAILED after all retry attempts exhausted', async () => {
+    vi.useFakeTimers();
     const broker = await freshBroker();
     await broker.setSession(makeSession(30));
     mockRefreshSession.mockResolvedValue({ data: null, error: new Error('refresh_token_not_found') });
 
-    await broker.getToken();
+    const p = broker.getToken();
+    await vi.runAllTimersAsync();
+    await p;
     expect(broker.state).toBe(AuthState.FAILED);
+    vi.useRealTimers();
   });
 
   it('clears session and transitions to UNAUTHENTICATED on clearSession()', async () => {
