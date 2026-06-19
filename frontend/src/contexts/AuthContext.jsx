@@ -19,23 +19,31 @@ export const AuthProvider = ({ children }) => {
   const [configError] = useState(isSupabaseConfigured ? '' : supabaseConfigError);
 
   useEffect(() => {
-    // Restore local dev session ONLY in development builds
-    if (import.meta.env.DEV) {
+    const e2eToken = localStorage.getItem('auth_token');
+    // Restore local dev session ONLY in development builds or when running E2E tests
+    if (import.meta.env.DEV || e2eToken) {
       const localSessionStr = localStorage.getItem('local_dev_session');
+      let localSession = null;
       if (localSessionStr) {
         try {
-          const localSession = JSON.parse(localSessionStr);
-          if (localSession?.access_token && localSession?.user) {
-            setAccessToken(localSession.access_token);
-            setSession(localSession);
-            setUser(localSession.user);
-            setLoading(false);
-            console.log('[DEV] Restored local dev session');
-            return () => {};
-          }
+          localSession = JSON.parse(localSessionStr);
         } catch (e) {
           localStorage.removeItem('local_dev_session');
         }
+      } else if (e2eToken) {
+        localSession = {
+          access_token: e2eToken,
+          user: { id: 'e2e-test-user', email: 'test@example.com' }
+        };
+      }
+
+      if (localSession?.access_token && localSession?.user) {
+        setAccessToken(localSession.access_token);
+        setSession(localSession);
+        setUser(localSession.user);
+        setLoading(false);
+        console.log('[Auth] Restored dev/E2E session');
+        return () => {};
       }
     }
 
@@ -133,6 +141,7 @@ export const AuthProvider = ({ children }) => {
     // Clear in-memory token immediately so no further authenticated requests fire
     clearAccessToken();
     localStorage.removeItem('local_dev_session');
+    localStorage.removeItem('auth_token');
     setSession(null);
     setUser(null);
     if (!supabase) return;

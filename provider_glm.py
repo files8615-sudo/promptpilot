@@ -64,6 +64,7 @@ def generate(prompt: str, timeout: float = 8.0) -> dict:
 
 def _generate_internal(prompt: str, timeout: float, span) -> dict:
     start = time.monotonic()
+    parts = []
     try:
         completion = _client().chat.completions.create(
             model=_model_name(),

@@ -20,6 +20,14 @@ _otel_available = False
 # ContextVar for tenant-aware telemetry partitioning
 current_tenant_id = contextvars.ContextVar("current_tenant_id", default="UNKNOWN_TENANT")
 
+class _NoopSpan:
+    def set_attribute(self, k: str, v: Any) -> None: pass
+    def set_status(self, status: Any, desc: str = "") -> None: pass
+    def record_exception(self, exc: Exception, **kw: Any) -> None: pass
+    def add_event(self, name: str, attrs: Optional[dict] = None) -> None: pass
+    def __enter__(self): return self
+    def __exit__(self, *_): pass
+
 try:
     from opentelemetry import trace
     from opentelemetry.propagate import extract, inject
@@ -60,11 +68,7 @@ try:
         If `headers` are provided (e.g., from Kafka), it extracts the parent context.
         """
         if not _otel_available or _tracer is None:
-            # no-op
-            class _Noop:
-                def __enter__(self): return None
-                def __exit__(self, *a): return False
-            yield from _Noop()
+            yield _NoopSpan()
             return
 
         context = extract(headers) if headers else None
@@ -93,10 +97,7 @@ except Exception:
 
     @contextmanager
     def start_span(name: str, headers: Optional[Dict[str, str]] = None, **attrs):
-        class _Noop:
-            def __enter__(self): return None
-            def __exit__(self, *a): return False
-        yield from _Noop()
+        yield _NoopSpan()
 
     def inject_context(headers: Dict[str, str]) -> None:
         pass

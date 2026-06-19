@@ -251,7 +251,7 @@ const HomeView = ({
                 onKeyDown={handleKey}
                 disabled={isLoading}
                 autoFocus
-                placeholder="Describe the workflow, or paste the prompt you want to optimize…"
+                placeholder="Describe the workflow request you want to optimize and prove…"
                 rows={5}
                 style={{
                   caretColor: '#6366f1',
@@ -357,7 +357,7 @@ const HomeView = ({
                     className="btn-primary btn-shimmer rounded-[10px] px-5 py-2 text-[13px]"
                   >
                     {shadowMode ? <ShieldCheck className="h-3.5 w-3.5" /> : <ArrowRight className="h-3.5 w-3.5" />}
-                    {shadowMode ? 'Compare' : 'Analyze'}
+                    {shadowMode ? 'Compare' : 'Generate'}
                   </motion.button>
                 </div>
               </div>
