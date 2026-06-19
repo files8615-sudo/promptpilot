@@ -15,6 +15,9 @@ test.describe("Frontend live user flow", () => {
       window.__TEST_AUTH_TOKEN__ = token;
     }, authToken);
 
+    page.on("console", (msg) => console.log(`[browser console] ${msg.type()}: ${msg.text()}`));
+    page.on("pageerror", (err) => console.error(`[browser pageerror] ${err.stack || err.message}`));
+
     // Only intercept the enqueue endpoint to add auth headers, not SSE streams
     await page.route("**/v2/jobs/analyze", async (route) => {
       const headers = route.request().headers();
