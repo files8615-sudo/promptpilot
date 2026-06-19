@@ -76,7 +76,100 @@ export const MOCK_HISTORY_ITEMS = Array.from({ length: 15 }, (_, i) => ({
 // ── Route interceptor ─────────────────────────────────────────────────────────
 
 export async function setupMockAPI(page: Page): Promise<void> {
-  // Intercept any /api/* calls
+  // ── v2 async job pipeline ────────────────────────────────────────────────────
+
+  // POST /v2/jobs/analyze — enqueue a job and return a job_id immediately
+  await page.route('**/v2/jobs/analyze', async (route) => {
+    if (route.request().method() !== 'POST') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        job_id: 'mock-job-001',
+        status: 'queued',
+      }),
+    });
+  });
+
+  // GET /v2/jobs/:jobId — return completed job status immediately
+  await page.route('**/v2/jobs/*', async (route) => {
+    const url = route.request().url();
+    // Don't intercept the /events sub-path here (handled separately)
+    if (url.includes('/events')) { await route.continue(); return; }
+    // Only intercept GET requests without an /events suffix
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        job_id: 'mock-job-001',
+        status: 'completed',
+        result: {
+          ...MOCK_ANALYSIS_RESULT,
+          best_prompt: MOCK_ANALYSIS_RESULT.best_prompt,
+        },
+      }),
+    });
+  });
+
+  // GET /v2/jobs/:jobId/events — SSE stream with analysis + chunks + done events
+  await page.route('**/v2/jobs/**/events', async (route) => {
+    const analysis = MOCK_ANALYSIS_RESULT.analysis;
+    const words = MOCK_ANALYSIS_RESULT.best_prompt.split(' ');
+    const chunks = words.map((w) => `event: chunk\ndata: ${JSON.stringify({ delta: w + ' ' })}\n\n`).join('');
+    const body =
+      `event: analysis\ndata: ${JSON.stringify({ analysis })}\n\n` +
+      chunks +
+      `event: done\ndata: ${JSON.stringify(MOCK_ANALYSIS_RESULT)}\n\n`;
+    await route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' },
+      body,
+    });
+  });
+
+  // ── User data endpoints ───────────────────────────────────────────────────────
+
+  // GET /user/subscription — called on app startup when authenticated
+  await page.route('**/user/subscription', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        plan_code: 'free',
+        plan: 'free',
+        status: 'active',
+        credits_used: 0,
+        credits_limit: 50,
+        messages_used: 0,
+        messages_limit: 50,
+      }),
+    });
+  });
+
+  // GET /user/analyses — called on app startup when authenticated (history sync)
+  await page.route('**/user/analyses', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(MOCK_HISTORY_ITEMS),
+    });
+  });
+
+  // ── BYOK key management ───────────────────────────────────────────────────────
+
+  await page.route('**/v1/keys**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([]),
+    });
+  });
+
+  // ── Legacy /api/* endpoints (kept for backward compatibility) ─────────────────
+
   await page.route('**/api/analyze', async (route) => {
     await route.fulfill({
       status: 200,
@@ -101,7 +194,7 @@ export async function setupMockAPI(page: Page): Promise<void> {
     });
   });
 
-  // Auth endpoints
+  // Auth endpoints (Supabase)
   await page.route('**/auth/**', async (route) => {
     await route.fulfill({
       status: 200,

@@ -34,9 +34,34 @@ jobs:
     name: E2E Tests
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+
+    env:
+      TEST_MODE: "true"
+      E2E_AUTH_TOKEN: dummy
+      VITE_API_BASE_URL: http://localhost:5000
+
     steps:
       - uses: actions/checkout@v4
+
+      # ── Python + Flask mock backend ───────────────────────────────────────
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install backend dependencies
+        run: pip install -r requirements.txt flask flask-cors python-dotenv
+      - name: Start Flask mock backend
+        run: |
+          python test_route_fixed.py &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:5000/v2/jobs/analyze \
+              -X POST -H "Content-Type: application/json" \
+              -d '{"raw_prompt":"ping"}' && break
+            sleep 1
+          done
+
+      # ── Node + Playwright ─────────────────────────────────────────────────
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -46,6 +71,17 @@ jobs:
         working-directory: frontend
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
+      - name: Build frontend
+        run: npm run build
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: http://localhost:5000
+          VITE_WS_BASE_URL: ws://localhost:5000
+      - name: Serve production build
+        working-directory: frontend
+        run: |
+          npx --yes serve -s dist -l 5173 &
+          for i in $(seq 1 20); do curl -s http://localhost:5173 && break; sleep 1; done
       - name: Run E2E tests
         run: npx playwright test tests/e2e/ --reporter=github
         working-directory: frontend
@@ -57,6 +93,7 @@ jobs:
           name: e2e-report
           path: frontend/tests/.results/
           retention-days: 7
+
 
   # ── Stage 3: Visual Regression ─────────────────────────────────────────────
   visual:

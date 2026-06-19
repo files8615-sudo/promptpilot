@@ -104,6 +104,32 @@ def job_events(job_id):
     return Response(generate(), mimetype='text/event-stream')
 
 
+@app.route('/user/subscription', methods=['GET'])
+def user_subscription():
+    """Mock subscription endpoint — returns a free-tier plan in test mode."""
+    return jsonify({
+        "plan_code": "free",
+        "plan": "free",
+        "status": "active",
+        "credits_used": 0,
+        "credits_limit": 50,
+        "messages_used": 0,
+        "messages_limit": 50,
+    }), 200
+
+
+@app.route('/user/analyses', methods=['GET'])
+def user_analyses():
+    """Mock analyses/history endpoint — returns an empty list in test mode."""
+    return jsonify([]), 200
+
+
+@app.route('/v1/keys', methods=['GET'])
+def list_keys():
+    """Mock BYOK keys endpoint."""
+    return jsonify([]), 200
+
+
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=5000)
 
