@@ -52,6 +52,19 @@ export async function gotoHome(page) {
     'textarea[placeholder*="Describe the workflow request"]',
     { timeout: 20_000 }
   );
+
+  // Dismiss cookie consent banner if present — it sits at z-[9999] and
+  // will intercept pointer events for any button near the bottom of the page
+  // (e.g. the "Retry" button in chaos tests).
+  const cookieBanner = page.locator("#cookie-banner");
+  if (await cookieBanner.isVisible({ timeout: 1_500 }).catch(() => false)) {
+    await page.locator("#cookie-reject-btn").click({ timeout: 3_000 }).catch(() => {
+      // If the specific button is missing, try the accept button as fallback
+      return page.locator("#cookie-accept-btn, #cookie-banner button").first().click({ timeout: 2_000 }).catch(() => {});
+    });
+    // Wait for banner to leave the DOM so it can no longer intercept events
+    await cookieBanner.waitFor({ state: "hidden", timeout: 3_000 }).catch(() => {});
+  }
 }
 
 /** Fill prompt + click Generate. Returns timestamp of click. */
