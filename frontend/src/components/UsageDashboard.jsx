@@ -4,17 +4,21 @@ import { authHeaders } from '../lib/authToken';
 const BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8000';
 
 const PLAN_COLORS = {
-  free:     { accent: '#64748b', badge: '#1e293b', label: 'Free' },
-  starter:  { accent: '#10b981', badge: '#064e3b', label: 'Starter' },
-  pro:      { accent: '#8b5cf6', badge: '#4c1d95', label: 'Pro' },
-  team:     { accent: '#06b6d4', badge: '#164e63', label: 'Team' },
-  pro_plus: { accent: '#06b6d4', badge: '#164e63', label: 'Team' },
+  free:       { accent: '#64748b', badge: '#1e293b', label: 'Free' },
+  starter:    { accent: '#10b981', badge: '#064e3b', label: 'Starter' },
+  pro:        { accent: '#8b5cf6', badge: '#4c1d95', label: 'Pro' },
+  team:       { accent: '#06b6d4', badge: '#164e63', label: 'Team' },
+  pro_plus:   { accent: '#06b6d4', badge: '#164e63', label: 'Team' },
+  business:   { accent: '#f59e0b', badge: '#78350f', label: 'Business' },
+  enterprise: { accent: '#ef4444', badge: '#450a0a', label: 'Enterprise' },
 };
 
 const UPGRADE_LABELS = {
-  starter: 'Starter (₹99/mo)',
-  pro:     'Pro (₹599/mo)',
-  team:    'Team (₹1,999/mo)',
+  starter:    'Starter (₹99/mo)',
+  pro:        'Pro (₹599/mo)',
+  team:       'Team (₹1,999/mo)',
+  business:   'Business (₹4,999/mo)',
+  enterprise: 'Enterprise (₹9,999/mo)',
 };
 
 async function fetchWithAuth(path) {

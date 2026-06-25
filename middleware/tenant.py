@@ -37,6 +37,8 @@ class TenantMiddleware(BaseHTTPMiddleware):
         # Payment health probe — unauthenticated monitoring
         "/api/payments/health",
         "/auth/token", "/auth/refresh", "/auth/logout", "/auth/status",
+        # OAuth PKCE flow — no user credentials at this stage
+        "/auth/oauth/authorize", "/auth/oauth/callback", "/auth/oauth/token",
         "/v2/jobs/analyze", "/api/analyze-prompt",
         # OpenAPI / Swagger UI (unauthenticated for developer visibility)
         "/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect",

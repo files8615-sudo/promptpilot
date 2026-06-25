@@ -1,8 +1,28 @@
-from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any
-from datetime import datetime
-import uuid
+from __future__ import annotations
+
+import re
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+import uuid
+
+from pydantic import BaseModel, Field
+
+# ── Security helpers ──────────────────────────────────────────────────────────
+
+def _sanitize_template_field(value: str, max_len: int = 500) -> str:
+    """
+    Strip prompt-injection vectors from user-supplied template fields.
+    Removes: newlines, carriage returns, null bytes, and common injection prefixes.
+    Truncates to max_len characters.
+    Security fix: AI-3 (prompt injection via audience/domain/chatbot_name).
+    """
+    if not value:
+        return value
+    # Remove newlines and null bytes — primary injection vector via template fields
+    cleaned = re.sub(r'[\r\n\x00]', ' ', value)
+    # Truncate to prevent embedding huge payloads in template expansion
+    return cleaned[:max_len].strip()
 
 # ---------------------------------------------------------
 # UNIVERSAL DOMAIN MODELS
@@ -49,8 +69,12 @@ class BudgetAlert(BaseModel):
 
 @dataclass
 class PromptRequest:
-    raw_prompt: str
+    # Security fix CRITICAL-3: 50,000 char hard cap to prevent DoS via large payloads.
+    # The compliance engine, context_manager, and tiktoken encoding are all O(n).
+    raw_prompt: str = ""
     request_id: str = ""
+    # Security fix AI-3: These fields are injected into LLM prompt templates.
+    # Sanitized at __post_init__ to strip newlines and injection prefixes.
     audience: str = ""
     output_format: str = ""
     tone: str = ""
@@ -84,6 +108,28 @@ class PromptRequest:
     original_model_name: str = ""
     intelligent_routing_downgraded: bool = False
     trade_off_mode: str = "auto"
+
+    def __post_init__(self) -> None:
+        # CRITICAL-3: Enforce max prompt size to prevent DoS
+        _MAX_PROMPT = 50_000
+        if len(self.raw_prompt) > _MAX_PROMPT:
+            raise ValueError(
+                f"raw_prompt exceeds maximum allowed length of {_MAX_PROMPT:,} characters "
+                f"(got {len(self.raw_prompt):,}). Please shorten your prompt."
+            )
+        # AI-3: Sanitize all user-controlled template fields
+        self.audience = _sanitize_template_field(self.audience)
+        self.tone = _sanitize_template_field(self.tone)
+        self.domain = _sanitize_template_field(self.domain)
+        self.chatbot_name = _sanitize_template_field(self.chatbot_name, max_len=100)
+        self.output_format = _sanitize_template_field(self.output_format)
+        self.competitive_context = _sanitize_template_field(self.competitive_context)
+        self.channel_focus = _sanitize_template_field(self.channel_focus)
+        self.budget_resources = _sanitize_template_field(self.budget_resources)
+        self.differentiation = _sanitize_template_field(self.differentiation)
+        # Sanitize list fields (constraints / context_notes)
+        self.constraints = [_sanitize_template_field(c, max_len=300) for c in self.constraints[:20]]
+        self.context_notes = [_sanitize_template_field(n, max_len=300) for n in self.context_notes[:20]]
 
 
 @dataclass

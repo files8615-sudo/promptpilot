@@ -15,6 +15,26 @@
 .env.local
 .env.staging
 
+# Certificates, private keys, keystores — NEVER commit
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+*.pkcs12
+secrets/
+*.secret
+*.secrets
+*_rsa
+*_ecdsa
+*_ed25519
+id_rsa
+id_dsa
+
 # SQLite / app databases — may contain PII or billing data
 *.db
 *.db-wal

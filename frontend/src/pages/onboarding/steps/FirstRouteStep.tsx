@@ -12,10 +12,10 @@ export const FirstRouteStep: React.FC<Props> = ({ formData, onBack }) => {
     setResult(null);
     await new Promise(r => setTimeout(r, 2000));
     setResult({
-      provider: 'OpenAI GPT-4o',
-      latency: 842,
+      provider: 'Groq Llama 3.3 70B',
+      latency: 420,
       tokens: 312,
-      cost: '$0.0047',
+      cost: '$0.0003',
       eqs_score: 0.91,
       cache_hit: false,
       routing_mode: 'BALANCED'

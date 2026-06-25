@@ -70,14 +70,14 @@ jobs:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
       - name: GCP Auth (Key)
-        if: ${{ secrets.GCP_SA_KEY != '' }}
+        if: ${{ secrets.WIF_PROVIDER == '' && secrets.GCP_SA_KEY != '' }}
         uses: google-github-actions/auth@v2
         with:
           credentials_json:           ${{ secrets.GCP_SA_KEY }}
 
       - uses: google-github-actions/setup-gcloud@v2
 
-      - run: gcloud auth configure-docker
+      - run: gcloud auth configure-docker gcr.io
 
       - id: meta
         run: |
@@ -105,9 +105,55 @@ jobs:
           docker push $REGISTRY/worker:${{ steps.meta.outputs.version }}
           docker push $REGISTRY/worker:latest
 
-  # ── 3. Deploy to GKE ──────────────────────────────────────────
-  deploy:
+  # ── 3. Run Alembic Migrations ─────────────────────────────────
+  migrate:
     needs: build
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: GCP Auth (WIF)
+        if: ${{ secrets.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
+      - name: GCP Auth (Key)
+        if: ${{ secrets.WIF_PROVIDER == '' && secrets.GCP_SA_KEY != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json:           ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/get-gke-credentials@v2
+        with:
+          cluster_name: ${{ env.CLUSTER_NAME }}
+          location: ${{ env.REGION }}
+
+      - name: Run Alembic migrations
+        run: |
+          kubectl create job alembic-migrate-${{ needs.build.outputs.image_tag }} \
+            --image=${{ env.REGISTRY }}/api:${{ needs.build.outputs.image_tag }} \
+            --namespace=prompt-intel \
+            -- alembic upgrade head
+          kubectl wait job/alembic-migrate-${{ needs.build.outputs.image_tag }} \
+            --for=condition=complete \
+            --timeout=120s \
+            --namespace=prompt-intel
+      
+      - name: Check migration job status
+        if: failure()
+        run: |
+          kubectl logs job/alembic-migrate-${{ needs.build.outputs.image_tag }} --namespace=prompt-intel
+          echo "::error::Alembic migration failed - deployment aborted"
+          exit 1
+
+  # ── 4. Deploy to GKE ──────────────────────────────────────────
+  deploy:
+    needs: [build, migrate]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: production
@@ -124,7 +170,7 @@ jobs:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
       - name: GCP Auth (Key)
-        if: ${{ secrets.GCP_SA_KEY != '' }}
+        if: ${{ secrets.WIF_PROVIDER == '' && secrets.GCP_SA_KEY != '' }}
         uses: google-github-actions/auth@v2
         with:
           credentials_json:           ${{ secrets.GCP_SA_KEY }}
@@ -143,7 +189,7 @@ jobs:
 
       - name: Apply Kubernetes manifests
         run: |
-          kubectl apply -f k8s/00-namespace.yaml
+          kubectl apply -f k8s/00-namespace-network.yaml
           kubectl apply -f k8s/configmap.yaml
           kubectl apply -f k8s/api-deployment.yaml
           kubectl apply -f k8s/worker-deployment.yaml
@@ -164,7 +210,7 @@ jobs:
             -l app=prompt-api \
             -o custom-columns='POD:metadata.name,NODE:spec.nodeName,ZONE:metadata.labels.topology\.kubernetes\.io/zone'
 
-  # ── 4. Terraform Plan (on PR) ──────────────────────────────────
+  # ── 5. Terraform Plan (on PR) ──────────────────────────────────
   terraform-plan:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -182,7 +228,7 @@ jobs:
           workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
           service_account:            ${{ secrets.WIF_SERVICE_ACCOUNT }}
       - name: GCP Auth (Key)
-        if: ${{ secrets.GCP_SA_KEY != '' }}
+        if: ${{ secrets.WIF_PROVIDER == '' && secrets.GCP_SA_KEY != '' }}
         uses: google-github-actions/auth@v2
         with:
           credentials_json:           ${{ secrets.GCP_SA_KEY }}

@@ -1,14 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, CreditCard, ShieldCheck, Users, Zap } from 'lucide-react';
+import { AlertTriangle, Briefcase, Check, CreditCard, ShieldCheck, Users, Zap } from 'lucide-react';
 import api from '../api';
 import { PLANS, BILLABLE_PLANS } from '../lib/plans';
 import { supabase } from '../supabaseClient';
 import { WS_BASE_URL } from '../config';
 
 const PLAN_ICONS = {
-  starter: <ShieldCheck className="h-5 w-5 text-emerald-400" />,
-  pro:     <Zap         className="h-5 w-5 text-violet-400" />,
-  team:    <Users       className="h-5 w-5 text-cyan-400" />,
+  starter:  <ShieldCheck className="h-5 w-5 text-emerald-400" />,
+  pro:      <Zap         className="h-5 w-5 text-violet-400" />,
+  team:     <Users       className="h-5 w-5 text-cyan-400" />,
+  business: <Briefcase   className="h-5 w-5 text-amber-400" />,
+  enterprise: <Briefcase className="h-5 w-5 text-red-400" />,
 };
 
 // WebSocket base: VITE_WS_URL or derived from API (see config.js).
@@ -357,7 +359,7 @@ const SubscriptionManager = ({ darkMode, currentPlan }) => {
 
 
       {/* Plan cards */}
-      <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-3">
+      <div className="mx-auto grid max-w-6xl gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map((plan) => {
           const isCurrent = currentPlan === plan.code;
           return (

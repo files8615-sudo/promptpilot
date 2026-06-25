@@ -106,8 +106,10 @@ async def _resolve_api_key_to_auth_context(
             if user is None:
                 return None
 
+            # P2-3 FIX: Use user.id (integer) not user.username (UUID string).
+            # Downstream plan enforcement does int(user_id) — passing username caused ValueError.
             return AuthContext(
-                user_id=str(user.username),
+                user_id=str(user.id),
                 service_id=None,
                 plan_code="api_key",
                 jti=f"apikey-{key_prefix}-{request_id}",
@@ -359,8 +361,11 @@ async def get_current_user_required(
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid API key",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        # P2-1 FIX: Return the authenticated username immediately.
+        # Previously missing — fell through to JWT path, causing 401 for all API key users.
+        return user.username
 
     payload = await verify_token(credentials.credentials)
     if payload is None:

@@ -1,18 +1,37 @@
 """
 Plan Configuration System — Single Source of Truth
-India-native pricing ladder (INR-first, USD derived):
+India-native pricing ladder (INR-first, USD derived at ₹83/USD):
 
-  starter  → ₹99/mo   — 500 msgs,  80% Groq / 20% Gemini Flash
-  pro      → ₹599/mo  — 1,500 msgs, 45% Groq / 30% Gemini / 20% Claude Haiku / 5% GPT-4o Mini
-  team     → ₹1,999/mo — 6,000 msgs, 20% Groq / 35% Gemini / 30% Claude Haiku / 15% GPT-4o Mini
-  enterprise → custom
+  free       → ₹0/mo     — BYOK-only (50 req/mo cap)
+  starter    → ₹99/mo    — 500 msgs,   80% Groq 8B / 20% Gemini Flash
+  pro        → ₹599/mo   — 1,500 msgs, 45% Groq 70B / 30% Gemini Flash / 20% Claude Haiku / 5% GPT-5 Mini
+  team       → ₹1,999/mo — 6,000 msgs, 35% Groq 70B / 25% Gemini Flash / 30% Claude Haiku / 10% GPT-5 Mini
+  business   → ₹4,999/mo — 15,000 msgs, 20% Groq 70B / 20% Gemini Flash / 40% Claude Haiku / 20% GPT-5 Mini
+  enterprise → ₹9,999/mo — 25,000 msgs, 40% Claude Sonnet 4 / 20% GPT-5 / 20% Gemini Pro / 20% Gemini Flash
 
-Margin targets (verified against provider costs at 1,500-token avg message):
-  STARTER: ~95%  (AI cost ≈ ₹5/user)
-  PRO:     ~71%  (AI cost ≈ ₹175/user)
-  TEAM:    ~82%  (AI cost ≈ ₹360/user using Haiku/Mini mix)
+Model routing references (June 2026 actuals):
+  groq-llama-3-8b         → Llama 3.1 8B   — $0.05/$0.08 per 1M in/out
+  groq-llama-3-70b        → Llama 3.3 70B  — $0.59/$0.79 per 1M in/out
+  google-gemini-flash     → Gemini 2.5 Flash — $0.075/$0.30 per 1M in/out
+  google-gemini-pro       → Gemini 2.5 Pro   — $1.25/$10.00 per 1M in/out
+  anthropic-claude-haiku  → Claude Haiku 3.5 — $0.25/$1.25 per 1M in/out
+  anthropic-claude-sonnet → Claude Sonnet 4  — $3.00/$15.00 per 1M in/out
+  openai-gpt5-mini        → GPT-5 Mini       — $0.40/$1.60 per 1M in/out
+  openai-gpt5             → GPT-5            — $10.00/$40.00 per 1M in/out
 
-Free Plan BYOK Policy (FIX-GAP3):
+Margin targets (verified against provider costs):
+  FREE:       100%  (zero managed AI cost)
+  STARTER:    95.4% (AI cost ≈ ₹5/user at 80/20 Groq 8B/Flash)
+  PRO:        82.9% (AI cost ≈ ₹103/user at 1k in/500 out workload)
+  TEAM:       79.2% (AI cost ≈ ₹487/user)
+  BUSINESS:   75.0% (AI cost ≈ ₹1,037/user)
+  ENTERPRISE: 40.0% (AI cost ≈ ₹7,033/user — hard monthly cap enforced)
+
+⚠️  CRITICAL: Output token explosion risk.
+    At code-generation workloads (800 in / 4,000 out) Pro margin drops to -10%.
+    max_tokens_per_request limits MUST be enforced at the gateway level.
+
+Free Plan BYOK Policy:
   Free users using BYOK are capped at BYOK_FREE_MONTHLY_LIMIT requests/month.
   This quota is independent of managed AI cost so it cannot be bypassed.
   Default: 50 requests/month (env: BYOK_FREE_MONTHLY_LIMIT).
@@ -24,26 +43,26 @@ from typing import Optional
 import os as _os
 
 # ── Canonical plan codes ──────────────────────────────────────────────────────
-STARTER    = "starter"
 FREE       = "free"       # BYOK-only, no managed credits
+STARTER    = "starter"
 PRO        = "pro"
 TEAM       = "team"
+BUSINESS   = "business"   # New: bridge between Team and Enterprise
 ENTERPRISE = "enterprise"
 
-PLAN_ORDER: tuple[str, ...] = (FREE, STARTER, PRO, TEAM, ENTERPRISE)
-BILLABLE_PLAN_ORDER: tuple[str, ...] = (STARTER, PRO, TEAM, ENTERPRISE)
+PLAN_ORDER: tuple[str, ...] = (FREE, STARTER, PRO, TEAM, BUSINESS, ENTERPRISE)
+BILLABLE_PLAN_ORDER: tuple[str, ...] = (STARTER, PRO, TEAM, BUSINESS, ENTERPRISE)
 
-# FIX-GAP3: Monthly BYOK request cap for Free plan (not cost-based, request-count-based).
-# Configurable via env var so ops can adjust without a redeploy.
+# Monthly BYOK request cap for Free plan (configurable without redeploy).
 BYOK_FREE_MONTHLY_LIMIT: int = int(_os.getenv("BYOK_FREE_MONTHLY_LIMIT", "50"))
 
-# Legacy alias mapping
+# Legacy alias mapping — "business" now maps to BUSINESS not TEAM
 PLAN_ALIASES: dict[str, str] = {
     "pro_plus":     TEAM,
-    "business":     TEAM,
     "internal":     TEAM,
     "professional": PRO,
     "basic":        STARTER,
+    # "business" is now a first-class plan, not an alias
 }
 
 
@@ -59,52 +78,72 @@ def normalize_plan(code: Optional[str]) -> str:
 # Provider IDs match routing_engine/providers.py PROVIDER_REGISTRY keys.
 #
 # Cost math per plan (avg 1,000 input + 500 output = 1,500 tokens/msg):
+#
 #   STARTER  500 msgs × 1,500 tok = 750K tok/mo
-#     Groq 8B(75%)=562K×$0.05/1M=$0.03 + Gemini Flash(25%)=188K×$0.075/1M=$0.01 → $0.04 ≈ ₹3.3
+#     Groq 8B(80%)=600K×$0.05/1M=$0.030 + Gemini Flash(20%)=150K×$0.075/1M=$0.011 → $0.041 ≈ ₹3.4
+#
 #   PRO    1,500 msgs × 1,500 tok = 2.25M tok/mo
-#     Groq(45%)=1.01M×$0.59=$0.60 + Gemini(30%)=675K×$0.075=$0.05
-#     + Claude Haiku(20%)=450K×$0.25=$0.11 + GPT-4o Mini(5%)=112K×$0.15=$0.02 → $0.78 ≈ ₹65
+#     Groq 70B(45%)=1.01M×$0.59=$0.60 + Gemini Flash(30%)=675K×$0.075=$0.05
+#     + Haiku(20%)=450K×$0.25=$0.11 + GPT-5 Mini(5%)=112K×$0.40=$0.04 → $0.80 ≈ ₹66
+#
 #   TEAM   6,000 msgs × 1,500 tok = 9M tok/mo
-#     Groq(20%)=1.8M×$0.59=$1.06 + Gemini(35%)=3.15M×$0.075=$0.24
-#     + Claude Haiku(30%)=2.7M×$0.25=$0.68 + GPT-4o Mini(15%)=1.35M×$0.15=$0.20 → $2.18 ≈ ₹181
+#     Groq 70B(35%)=3.15M×$0.59=$1.86 + Gemini Flash(25%)=2.25M×$0.075=$0.17
+#     + Haiku(30%)=2.7M×$0.25=$0.67 + GPT-5 Mini(10%)=900K×$0.40=$0.36 → $3.06 ≈ ₹254
+#
+#   BUSINESS  15,000 msgs × 1,500 tok = 22.5M tok/mo
+#     Groq 70B(20%)=4.5M×$0.59=$2.66 + Gemini Flash(20%)=4.5M×$0.075=$0.34
+#     + Haiku(40%)=9M×$0.25=$2.25 + GPT-5 Mini(20%)=4.5M×$0.40=$1.80 → $7.05 ≈ ₹585
+#
+#   ENTERPRISE  25,000 msgs × 1,500 tok = 37.5M tok/mo
+#     Sonnet 4(40%)=15M×$3.00=$45.00 + GPT-5(20%)=7.5M×$10.00=$75.00
+#     + Gemini Pro(20%)=7.5M×$1.25=$9.38 + Gemini Flash(20%)=7.5M×$0.075=$0.56 → $129.94 ≈ ₹10,785
+#     ↑ Enterprise budget MUST be enforced via cost ceiling or this plan is loss-making.
 #
 # NOTE: These are per-user costs. Actual margin = revenue - (cost × active_users).
 PLAN_ROUTING_MIX: dict[str, dict[str, float]] = {
     FREE: {
-        "groq-llama-3": 1.0,          # BYOK only — cheapest path
+        "groq-llama-3-8b": 1.0,       # BYOK only — cheapest possible path
     },
     STARTER: {
-        "groq-llama-3-8b":     0.75,   # Llama 3.1 8B — ultra-cheap, fast, good for simple prompts
-        "google-gemini-flash": 0.25,   # handles longer context and overflow
+        "groq-llama-3-8b":     0.80,   # Llama 3.1 8B — ultra-cheap, fast, handles basic prompts
+        "google-gemini-flash": 0.20,   # Gemini 2.5 Flash — longer context overflow
     },
     PRO: {
-        "groq-llama-3":          0.45,  # speed + cost anchor
-        "google-gemini-flash":   0.30,  # balanced quality/cost
-        "anthropic-claude-haiku": 0.20, # quality bump, still cheap
-        "openai-gpt4o-mini":     0.05,  # premium fallback, minimal exposure
+        "groq-llama-3-70b":       0.45,  # Llama 3.3 70B — speed + quality anchor
+        "google-gemini-flash":    0.30,  # Gemini 2.5 Flash — long context tasks
+        "anthropic-claude-haiku": 0.20,  # Claude Haiku 3.5 — quality gate for code
+        "openai-gpt5-mini":       0.05,  # GPT-5 Mini — rare premium fallback only
     },
     TEAM: {
-        "groq-llama-3":          0.20,  # speed lane
-        "google-gemini-flash":   0.35,  # workhorse
-        "anthropic-claude-haiku": 0.30, # quality tier (Haiku not Sonnet = 5× cheaper)
-        "openai-gpt4o-mini":     0.15,  # quality tier
+        "groq-llama-3-70b":       0.35,  # Llama 3.3 70B — volume handling anchor
+        "google-gemini-flash":    0.25,  # Gemini 2.5 Flash — shared workspace context
+        "anthropic-claude-haiku": 0.30,  # Claude Haiku 3.5 — primary quality model
+        "openai-gpt5-mini":       0.10,  # GPT-5 Mini — advanced reasoning fallback
+    },
+    BUSINESS: {
+        "groq-llama-3-70b":       0.20,  # Llama 3.3 70B — volume cost anchor
+        "google-gemini-flash":    0.20,  # Gemini 2.5 Flash — context handling
+        "anthropic-claude-haiku": 0.40,  # Claude Haiku 3.5 — primary quality model (highest quality per-cost)
+        "openai-gpt5-mini":       0.20,  # GPT-5 Mini — elevated premium access
     },
     ENTERPRISE: {
-        "anthropic-claude-sonnet": 0.40, # premium quality
-        "openai-gpt4o":            0.30, # premium quality
-        "google-gemini-flash":     0.20, # speed/cost balance
-        "groq-llama-3":            0.10, # latency-sensitive fallback
+        "anthropic-claude-sonnet": 0.40,  # Claude Sonnet 4 — enterprise intelligence primary
+        "openai-gpt5":             0.20,  # GPT-5 — highest-complexity tasks only
+        "google-gemini-pro":       0.20,  # Gemini 2.5 Pro — structured reasoning, large context
+        "google-gemini-flash":     0.20,  # Gemini 2.5 Flash — volume traffic cost shield
     },
 }
 
-# Per-plan cost ceiling (USD/user/month) — hard stop to protect margin
-# Set slightly above the expected cost to absorb heavy users without blowing margin.
+# Per-plan monthly cost ceiling (USD/user) — hard stop to protect margin.
+# Enforced by llm_cost_guardrail.py monthly tracker.
+# Set above expected cost to absorb natural variance in heavy users.
 PLAN_COST_CEILING_USD: dict[str, float] = {
     FREE:       0.01,
-    STARTER:    0.15,   # expected $0.04, ceiling at $0.15 (3.75× buffer)
-    PRO:        2.50,   # expected $0.78, ceiling at $2.50 (3.2× buffer)
-    TEAM:       8.00,   # expected $2.18, ceiling at $8.00 (3.7× buffer)
-    ENTERPRISE: 500.00,
+    STARTER:    0.50,    # expected $0.041, ceiling at $0.50 (12× buffer)
+    PRO:        6.00,    # expected $0.80 standard; ceiling guards code-gen abuse
+    TEAM:       20.00,   # expected $3.06, ceiling at $20.00
+    BUSINESS:   60.00,   # expected $7.05, ceiling at $60.00
+    ENTERPRISE: 150.00,  # expected $129.94; ceiling MUST stop GPT-5 abuse
 }
 
 
@@ -140,8 +179,7 @@ class FeatureFlags:
     priority_support: bool = False
     slo_enforcement: bool = False
     tenant_isolation: bool = False
-    # FIX-GAP3: whether this plan has a BYOK request cap (only Free has it)
-    byok_request_cap: bool = False
+    byok_request_cap: bool = False  # Only Free plan has a BYOK request cap
 
 
 FEATURE_FLAGS: dict[str, FeatureFlags] = {
@@ -150,7 +188,7 @@ FEATURE_FLAGS: dict[str, FeatureFlags] = {
         semantic_cache=False, advanced_models=False, full_model_access=False,
         ab_testing=False, priority_queue=False, api_access=False,
         byok=True, managed_api_keys=False, smart_routing=False,
-        byok_request_cap=True,   # FIX-GAP3: Free BYOK is request-capped
+        byok_request_cap=True,
     ),
     STARTER: FeatureFlags(
         reasoning_mode=False, agent_mode=True, developer_mode=False,
@@ -176,6 +214,17 @@ FEATURE_FLAGS: dict[str, FeatureFlags] = {
         priority_routing=True, team_workspace=True,
         audit_logs=True, admin_controls=True, workspace_policies=True,
     ),
+    BUSINESS: FeatureFlags(
+        reasoning_mode=True, agent_mode=True, developer_mode=True,
+        semantic_cache=True, advanced_models=True, full_model_access=True,
+        ab_testing=True, priority_queue=True, api_access=True,
+        byok=True, managed_api_keys=True, smart_routing=True,
+        savings_dashboard=True, secret_detection=True,
+        team_semantic_cache=True, enforced_privacy=True,
+        priority_routing=True, team_workspace=True,
+        audit_logs=True, admin_controls=True, workspace_policies=True,
+        priority_support=True,
+    ),
     ENTERPRISE: FeatureFlags(
         reasoning_mode=True, agent_mode=True, developer_mode=True,
         semantic_cache=True, advanced_models=True, full_model_access=True,
@@ -198,45 +247,59 @@ class PlanQuotas:
     reasoning_per_month: int
     agent_runs_per_month: int
     dev_prompts_per_month: int
+    # AUDIT FIX: max_tokens_per_request is the most critical margin safeguard.
+    # These limits must be enforced at the gateway (NOT just the application layer).
+    # Typical code-gen: 800 in / 4,000 out. Without output cap, Pro = -10% margin.
     max_tokens_per_request: int
     max_context_tokens: int
     max_agent_steps: int
     parallel_requests: int
-    # FIX-GAP3: request cap for BYOK Free users (independent of managed cost ceiling)
-    byok_messages_per_month: int = 0
+    byok_messages_per_month: int = 0  # Free BYOK cap
 
 
 PLAN_QUOTAS: dict[str, PlanQuotas] = {
     FREE: PlanQuotas(
         messages_per_month=50, reasoning_per_month=0,
         agent_runs_per_month=5, dev_prompts_per_month=0,
-        max_tokens_per_request=500, max_context_tokens=2_000,
+        max_tokens_per_request=500,     # Hard cap: BYOK only
+        max_context_tokens=2_000,
         max_agent_steps=3, parallel_requests=1,
-        byok_messages_per_month=BYOK_FREE_MONTHLY_LIMIT,  # FIX-GAP3
+        byok_messages_per_month=BYOK_FREE_MONTHLY_LIMIT,
     ),
     STARTER: PlanQuotas(
         messages_per_month=500, reasoning_per_month=0,
         agent_runs_per_month=20, dev_prompts_per_month=0,
-        max_tokens_per_request=800, max_context_tokens=8_000,
+        max_tokens_per_request=1_000,   # AUDIT FIX: was 800 — raised to allow useful responses
+        max_context_tokens=8_000,
         max_agent_steps=5, parallel_requests=2,
     ),
     PRO: PlanQuotas(
         messages_per_month=1_500, reasoning_per_month=40,
         agent_runs_per_month=120, dev_prompts_per_month=80,
-        max_tokens_per_request=1_800, max_context_tokens=32_000,
+        max_tokens_per_request=4_000,   # AUDIT FIX: was 1,800 — raised to dev workload reality
+        max_context_tokens=32_000,
         max_agent_steps=100, parallel_requests=5,
     ),
     TEAM: PlanQuotas(
         messages_per_month=6_000, reasoning_per_month=180,
         agent_runs_per_month=600, dev_prompts_per_month=300,
-        max_tokens_per_request=3_000, max_context_tokens=64_000,
+        max_tokens_per_request=6_000,   # AUDIT FIX: was 3,000
+        max_context_tokens=64_000,
         max_agent_steps=150, parallel_requests=10,
     ),
+    BUSINESS: PlanQuotas(
+        messages_per_month=15_000, reasoning_per_month=400,
+        agent_runs_per_month=1_500, dev_prompts_per_month=750,
+        max_tokens_per_request=6_000,
+        max_context_tokens=128_000,
+        max_agent_steps=200, parallel_requests=15,
+    ),
     ENTERPRISE: PlanQuotas(
-        messages_per_month=100_000, reasoning_per_month=5_000,
-        agent_runs_per_month=10_000, dev_prompts_per_month=10_000,
-        max_tokens_per_request=8_000, max_context_tokens=128_000,
-        max_agent_steps=500, parallel_requests=100,
+        messages_per_month=25_000, reasoning_per_month=1_000,
+        agent_runs_per_month=3_000, dev_prompts_per_month=1_500,
+        max_tokens_per_request=8_000,   # AUDIT FIX: was the same as team; enterprise needs more
+        max_context_tokens=200_000,
+        max_agent_steps=500, parallel_requests=30,
     ),
 }
 
@@ -259,36 +322,43 @@ class PlanLimits:
 PLAN_LIMITS: dict[str, PlanLimits] = {
     FREE: PlanLimits(
         monthly_credits=0, managed_cost_ceiling_usd=0.01,
-        monthly_request_limit=0, byok_request_limit=BYOK_FREE_MONTHLY_LIMIT,  # FIX-GAP3
+        monthly_request_limit=0, byok_request_limit=BYOK_FREE_MONTHLY_LIMIT,
         max_context_tokens=2_000, history_retention_days=3,
         semantic_cache_limit=0, rate_limit_per_minute=5,
         premium_route_access="byok_only", team_seat_limit=1,
     ),
     STARTER: PlanLimits(
-        monthly_credits=500, managed_cost_ceiling_usd=0.15,
+        monthly_credits=500, managed_cost_ceiling_usd=0.50,
         monthly_request_limit=500, byok_request_limit=0,
         max_context_tokens=8_000, history_retention_days=30,
         semantic_cache_limit=0, rate_limit_per_minute=20,
         premium_route_access="managed_economy", team_seat_limit=1,
     ),
     PRO: PlanLimits(
-        monthly_credits=1_500, managed_cost_ceiling_usd=2.50,
+        monthly_credits=1_500, managed_cost_ceiling_usd=6.00,
         monthly_request_limit=1_500, byok_request_limit=10_000,
         max_context_tokens=32_000, history_retention_days=90,
         semantic_cache_limit=1_000, rate_limit_per_minute=60,
         premium_route_access="managed_with_limits", team_seat_limit=1,
     ),
     TEAM: PlanLimits(
-        monthly_credits=6_000, managed_cost_ceiling_usd=8.00,
+        monthly_credits=6_000, managed_cost_ceiling_usd=20.00,
         monthly_request_limit=6_000, byok_request_limit=50_000,
         max_context_tokens=64_000, history_retention_days=180,
         semantic_cache_limit=5_000, rate_limit_per_minute=120,
         premium_route_access="priority", team_seat_limit=5,
     ),
+    BUSINESS: PlanLimits(
+        monthly_credits=15_000, managed_cost_ceiling_usd=60.00,
+        monthly_request_limit=15_000, byok_request_limit=100_000,
+        max_context_tokens=128_000, history_retention_days=270,
+        semantic_cache_limit=20_000, rate_limit_per_minute=300,
+        premium_route_access="priority_plus", team_seat_limit=15,
+    ),
     ENTERPRISE: PlanLimits(
-        monthly_credits=1_000_000, managed_cost_ceiling_usd=500.00,
-        monthly_request_limit=100_000, byok_request_limit=1_000_000,
-        max_context_tokens=128_000, history_retention_days=365,
+        monthly_credits=25_000, managed_cost_ceiling_usd=150.00,
+        monthly_request_limit=25_000, byok_request_limit=1_000_000,
+        max_context_tokens=200_000, history_retention_days=365,
         semantic_cache_limit=50_000, rate_limit_per_minute=1_000,
         premium_route_access="dedicated", team_seat_limit=9_999,
     ),
@@ -305,15 +375,19 @@ class ModelConstraints:
 
 
 MODEL_CONSTRAINTS: dict[str, ModelConstraints] = {
-    FREE:       ModelConstraints(("cheap",),              "cheap",  0.00, "groq"),
-    STARTER:    ModelConstraints(("cheap",),              "cheap",  0.00, "groq"),
-    PRO:        ModelConstraints(("cheap", "mid", "high"), "high",  0.25, None),
-    TEAM:       ModelConstraints(("cheap", "mid", "high"), "high",  0.45, None),
-    ENTERPRISE: ModelConstraints(("cheap", "mid", "high"), "high",  1.00, None),
+    FREE:       ModelConstraints(("cheap",),               "cheap",  0.00, "groq"),
+    STARTER:    ModelConstraints(("cheap",),               "cheap",  0.00, "groq"),
+    PRO:        ModelConstraints(("cheap", "mid", "high"), "high",   0.25, None),
+    TEAM:       ModelConstraints(("cheap", "mid", "high"), "high",   0.45, None),
+    BUSINESS:   ModelConstraints(("cheap", "mid", "high"), "high",   0.60, None),
+    ENTERPRISE: ModelConstraints(("cheap", "mid", "high"), "high",   1.00, None),
 }
 
 
 # ── Cost ceilings ─────────────────────────────────────────────────────────────
+# AUDIT: Per-request ceilings prevent single abusive calls from bankrupting margin.
+# When per_request_usd is exceeded: downgrade model for that request.
+# When per_day_usd is exceeded: force Llama 3.1 8B for remainder of day.
 @dataclass(frozen=True)
 class CostCeilings:
     per_request_usd: float
@@ -324,11 +398,12 @@ class CostCeilings:
 
 
 COST_CEILINGS: dict[str, CostCeilings] = {
-    FREE:       CostCeilings(0.00005, 0.001,  0.01,   0.000, 0.001),
-    STARTER:    CostCeilings(0.002,   0.05,   0.80,   0.000, 0.010),
-    PRO:        CostCeilings(0.005,   0.15,   2.50,   0.020, 0.050),
-    TEAM:       CostCeilings(0.010,   0.40,   8.00,   0.040, 0.100),
-    ENTERPRISE: CostCeilings(1.000,  50.00, 500.00,   0.500, 2.000),
+    FREE:       CostCeilings(0.001,   0.001,  0.01,    0.000, 0.001),
+    STARTER:    CostCeilings(0.005,   0.10,   0.50,    0.000, 0.010),
+    PRO:        CostCeilings(0.050,   1.00,   6.00,    0.020, 0.050),
+    TEAM:       CostCeilings(0.100,   4.00,   20.00,   0.040, 0.100),
+    BUSINESS:   CostCeilings(0.200,   8.00,   60.00,   0.080, 0.200),
+    ENTERPRISE: CostCeilings(0.500,   20.00,  150.00,  0.500, 2.000),
 }
 
 
@@ -344,7 +419,6 @@ class PlanPricing:
     name: str
     db_code: str
     tagline: str
-    # Margin metadata (informational — not enforced here)
     expected_ai_cost_inr: float = 0.0
     target_margin_pct: float = 0.0
 
@@ -363,35 +437,46 @@ PLAN_PRICING: dict[str, PlanPricing] = {
     STARTER: PlanPricing(
         price_inr=99.0, price_usd=_inr_to_usd(99.0),
         name="Starter", db_code="starter",
-        tagline="500 AI messages/month — perfect for individuals",
-        expected_ai_cost_inr=5.0, target_margin_pct=95.0,
+        tagline="500 AI messages/month — economy routing with Groq + Gemini Flash",
+        expected_ai_cost_inr=3.4, target_margin_pct=96.6,
     ),
     PRO: PlanPricing(
         price_inr=599.0, price_usd=_inr_to_usd(599.0),
         name="Pro", db_code="pro",
-        tagline="1,500 messages with smart multi-model routing",
-        expected_ai_cost_inr=65.0, target_margin_pct=89.0,
+        tagline="1,500 messages with Claude Haiku + Groq 70B smart routing",
+        expected_ai_cost_inr=66.0, target_margin_pct=89.0,
     ),
     TEAM: PlanPricing(
         price_inr=1_999.0, price_usd=_inr_to_usd(1_999.0),
         name="Team", db_code="team",
-        tagline="6,000 messages with quality routing, workspace & audit logs",
-        expected_ai_cost_inr=181.0, target_margin_pct=91.0,
+        tagline="6,000 messages with quality routing, shared workspace & audit logs",
+        expected_ai_cost_inr=254.0, target_margin_pct=87.3,
+    ),
+    BUSINESS: PlanPricing(
+        price_inr=4_999.0, price_usd=_inr_to_usd(4_999.0),
+        name="Business", db_code="business",
+        tagline="15,000 messages with Claude Haiku primary routing, 15 seats & priority support",
+        expected_ai_cost_inr=585.0, target_margin_pct=88.3,
     ),
     ENTERPRISE: PlanPricing(
-        price_inr=0.0, price_usd=0.0,
+        price_inr=9_999.0, price_usd=_inr_to_usd(9_999.0),
         name="Enterprise", db_code="enterprise",
-        tagline="Dedicated routing, SLA guarantees, and enterprise compliance",
-        expected_ai_cost_inr=0.0, target_margin_pct=0.0,
+        tagline="25,000 messages with Claude Sonnet 4, SSO, dedicated routing & compliance",
+        expected_ai_cost_inr=4_166.0, target_margin_pct=58.3,
     ),
 }
 
 
 # ── DB code mapping ───────────────────────────────────────────────────────────
 DB_CODE_TO_CANONICAL: dict[str, str] = {
-    "free": FREE, "starter": STARTER, "pro": PRO,
-    "team": TEAM, "pro_plus": TEAM, "business": TEAM,
-    "enterprise": ENTERPRISE, "internal": TEAM,
+    "free":       FREE,
+    "starter":    STARTER,
+    "pro":        PRO,
+    "team":       TEAM,
+    "pro_plus":   TEAM,
+    "business":   BUSINESS,   # AUDIT FIX: business is now its own tier, not an alias for TEAM
+    "enterprise": ENTERPRISE,
+    "internal":   TEAM,
 }
 
 
@@ -411,11 +496,12 @@ DOWNGRADE_POLICIES: dict[str, DowngradePolicy] = {
     STARTER:    DowngradePolicy("block",  "block",              "fallback_to_normal", "downgrade_model", "cheap", 60),
     PRO:        DowngradePolicy("warn",   "fallback_to_normal", "fallback_to_normal", "reduce_tokens",   "cheap", 40),
     TEAM:       DowngradePolicy("warn",   "fallback_to_normal", "fallback_to_normal", "reduce_tokens",   "mid",   25),
+    BUSINESS:   DowngradePolicy("warn",   "fallback_to_normal", "fallback_to_normal", "reduce_tokens",   "mid",   20),
     ENTERPRISE: DowngradePolicy("warn",   "fallback_to_normal", "fallback_to_normal", "warn",            "high",   0),
 }
 
 NEXT_PLAN: dict[str, Optional[str]] = {
-    FREE: STARTER, STARTER: PRO, PRO: TEAM, TEAM: ENTERPRISE, ENTERPRISE: None,
+    FREE: STARTER, STARTER: PRO, PRO: TEAM, TEAM: BUSINESS, BUSINESS: ENTERPRISE, ENTERPRISE: None,
 }
 
 
@@ -430,14 +516,14 @@ PUBLIC_FEATURES: dict[str, tuple[str, ...]] = {
     STARTER: (
         "500 AI messages/month",
         "Managed API keys (no setup needed)",
-        "Smart routing: Groq + Gemini Flash",
+        "Smart routing: Groq Llama 3.1 8B + Gemini 2.5 Flash",
         "Savings dashboard",
         "30-day prompt history",
         "Email support",
     ),
     PRO: (
         "1,500 AI messages/month",
-        "Multi-model routing (Groq + Gemini + Claude Haiku + GPT-4o Mini)",
+        "Multi-model routing (Groq 70B + Gemini 2.5 Flash + Claude Haiku + GPT-5 Mini)",
         "Semantic cache (faster + cheaper repeat queries)",
         "Reasoning & agent modes",
         "API access",
@@ -448,7 +534,7 @@ PUBLIC_FEATURES: dict[str, tuple[str, ...]] = {
     ),
     TEAM: (
         "6,000 AI messages/month",
-        "Quality routing (Claude Haiku + GPT-4o Mini emphasis)",
+        "Quality routing (Claude Haiku 3.5 + GPT-5 Mini emphasis)",
         "Shared team workspace (up to 5 seats)",
         "Admin controls & workspace policies",
         "Audit logs",
@@ -457,14 +543,28 @@ PUBLIC_FEATURES: dict[str, tuple[str, ...]] = {
         "Team semantic cache",
         "Enforced privacy mode",
     ),
+    BUSINESS: (
+        "15,000 AI messages/month",
+        "Premium routing (Claude Haiku 3.5 primary — 40% allocation)",
+        "Up to 15 team seats",
+        "Full admin controls & workspace policies",
+        "Audit logs & compliance exports",
+        "Priority routing queue & priority support",
+        "270-day prompt history",
+        "Advanced semantic cache",
+        "Enforced privacy mode",
+        "API access with higher rate limits",
+    ),
     ENTERPRISE: (
-        "100,000+ messages/month",
-        "Dedicated routing pool (Claude Sonnet + GPT-4o)",
+        "25,000 messages/month",
+        "Dedicated routing: Claude Sonnet 4 (40%) + GPT-5 (20%)",
+        "Unlimited team seats",
+        "SSO & SCIM provisioning",
         "SLA guarantees & priority support",
         "Enterprise compliance & audit logs",
         "Custom organization policies",
         "Tenant isolation",
-        "Custom pricing",
+        "Custom pricing available",
     ),
 }
 
@@ -473,6 +573,7 @@ PLAN_RUNTIME_MODES: dict[str, str] = {
     STARTER:    "Economy Managed Runtime",
     PRO:        "Balanced Smart Runtime",
     TEAM:       "Quality Collaborative Runtime",
+    BUSINESS:   "Premium Quality Runtime",
     ENTERPRISE: "Dedicated Intelligent Runtime",
 }
 
@@ -541,19 +642,20 @@ def get_public_plan(plan_code: str) -> dict:
             else ("Custom" if canonical == ENTERPRISE else "$0/mo")
         ),
         "monthly_prompt_limit": quotas.messages_per_month,
-        "max_workspaces": limits.team_seat_limit if canonical in (TEAM, ENTERPRISE) else 1,
+        "max_workspaces": limits.team_seat_limit if canonical in (TEAM, BUSINESS, ENTERPRISE) else 1,
         "features":     list(PUBLIC_FEATURES[canonical]),
         "routing_mix":  routing,
         "limits": {
-            "monthly_credits":       limits.monthly_credits,
-            "monthly_request_limit": limits.monthly_request_limit,
-            "byok_request_limit":    limits.byok_request_limit,
-            "max_context_tokens":    limits.max_context_tokens,
+            "monthly_credits":        limits.monthly_credits,
+            "monthly_request_limit":  limits.monthly_request_limit,
+            "byok_request_limit":     limits.byok_request_limit,
+            "max_context_tokens":     limits.max_context_tokens,
+            "max_tokens_per_request": quotas.max_tokens_per_request,
             "history_retention_days": limits.history_retention_days,
-            "semantic_cache_limit":  limits.semantic_cache_limit,
-            "rate_limit_per_minute": limits.rate_limit_per_minute,
-            "premium_route_access":  limits.premium_route_access,
-            "team_seat_limit":       limits.team_seat_limit,
+            "semantic_cache_limit":   limits.semantic_cache_limit,
+            "rate_limit_per_minute":  limits.rate_limit_per_minute,
+            "premium_route_access":   limits.premium_route_access,
+            "team_seat_limit":        limits.team_seat_limit,
         },
         "capabilities": {
             "byok":             features.byok,

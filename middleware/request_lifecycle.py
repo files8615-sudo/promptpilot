@@ -310,6 +310,33 @@ class RequestLifecycleMiddleware(BaseHTTPMiddleware):
         duration_ms = int((time.perf_counter() - start_time) * 1000)
         logger.info("RequestLifecycle: path=%s user_id=%s duration_ms=%d", path, user_id, duration_ms)
         
+        # FIX-ISSUE4: Atomically increment BYOK Free counter after successful response.
+        # This runs AFTER the response is complete, ensuring the counter is incremented
+        # even if the route handler crashed after enforce_plan() returned.
+        # Only increment when:
+        # - request.state.plan_ctx is set
+        # - plan_ctx.plan_code == "free"
+        # - plan_ctx.using_byok == True
+        # - HTTP response status code is < 400 (success)
+        plan_ctx = getattr(request.state, "plan_ctx", None)
+        if (
+            plan_ctx
+            and plan_ctx.plan_code == "free"
+            and plan_ctx.using_byok
+            and response.status_code < 400
+        ):
+            # Import here to avoid circular dependency
+            from services.plan_enforcement import increment_byok_free_counter
+            try:
+                await increment_byok_free_counter(str(user_id))
+                logger.debug("BYOK Free counter incremented for user_id=%s", user_id)
+            except Exception as inc_exc:
+                # Non-fatal: log but don't disrupt the response
+                logger.warning(
+                    "Failed to increment BYOK counter for user %s: %s",
+                    user_id, inc_exc,
+                )
+        
         try:
             response.headers["X-Trace-ID"] = trace_id
         except Exception:

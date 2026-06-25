@@ -75,6 +75,18 @@ if os.getenv("DEBUG_ENV") == "true":
 _env = (os.getenv("ENV") or os.getenv("APP_ENV") or "").strip().lower()
 _bypass_on = os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower()
 _BYPASS_ALLOWED_ENVS = {"development", "dev", "local", "test"}
+# P1-2 FIX: Treat absent ENV as a non-development environment (fail-closed).
+# An unset ENV variable defaults to "" which is NOT in _BYPASS_ALLOWED_ENVS,
+# meaning any bypass flag will cause a RuntimeError — preventing accidental bypass
+# in Kubernetes pods where ENV is not explicitly set.
+if not _env:
+    import sys
+    print(
+        "WARNING: ENV environment variable is not set. "
+        "Defaulting to production-restricted mode. "
+        "Set ENV=development for local development.",
+        file=sys.stderr,
+    )
 if _bypass_on in {"1", "true", "yes", "on"} and _env not in _BYPASS_ALLOWED_ENVS:
     raise RuntimeError(
         f"CRITICAL MISCONFIGURATION: ENABLE_LOADTEST_BYPASS=true is set in "
@@ -84,6 +96,7 @@ if _bypass_on in {"1", "true", "yes", "on"} and _env not in _BYPASS_ALLOWED_ENVS
 if _bypass_on in {"1", "true", "yes", "on"}:
     # Use standard print — setup_logging() may not have run yet
     print(f"SECURITY WARNING: ENABLE_LOADTEST_BYPASS is enabled. Current ENV={_env!r}")
+
 
 # ── CRITICAL SECURITY: TEST_MODE production guard ─────────────────────────
 # TEST_MODE=true relaxes validation, enables mock responses, and may skip
@@ -577,14 +590,6 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Drift detection loop failed to start: %s", exc)
 
-        try:
-            from services.anomaly_detection import start_anomaly_detection_loop
-            start_anomaly_detection_loop()
-            logger.info("AI anomaly detection loop started")
-        except Exception as exc:
-            logger.warning("AI anomaly detection loop failed to start: %s", exc)
-
-        # 4b. AI anomaly detection loop (routing, queue, websocket, feedback)
         try:
             from services.anomaly_detection import start_anomaly_detection_loop
             start_anomaly_detection_loop()

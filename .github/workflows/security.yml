@@ -131,6 +131,7 @@ jobs:
           config-path: .gitleaks.toml
           report-format: sarif
           report-path: results.sarif
+          args: --log-opts="--all"  # Scan all branches and commits, not just PR diff
           
       - name: Upload Gitleaks SARIF
         if: always() && hashFiles('results.sarif') != ''

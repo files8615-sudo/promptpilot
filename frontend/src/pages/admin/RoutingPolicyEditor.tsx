@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 
 export const RoutingPolicyEditor: React.FC = () => {
   const [rules, setRules] = useState([
-    { id: 1, condition: 'tenant.risk_score > 80', action: 'FORCE_ROUTE', provider: 'gpt-4o-mini' },
-    { id: 2, condition: 'request.tokens > 32000', action: 'FORCE_ROUTE', provider: 'gemini-1.5-pro' },
+    { id: 1, condition: 'tenant.risk_score > 80', action: 'FORCE_ROUTE', provider: 'gpt-5-mini' },
+    { id: 2, condition: 'request.tokens > 32000', action: 'FORCE_ROUTE', provider: 'gemini-2.5-pro' },
   ]);
 
   return (

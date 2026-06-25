@@ -52,6 +52,13 @@ regexes = [
   '''CHANGE_ME''',
   '''your-secret-key-here''',
   '''example\.com''',
+  # Sanitized placeholder patterns from .env files
+  '''REPLACE_WITH_VAULT_SECRET''',
+  '''REPLACE_WITH_CI_SECRET''',
+  '''YOUR_PROJECT_REF''',
+  '''YOUR_REDIS_HOST''',
+  '''replace_with_real_key''',
+  '''replace_with_.*_secret''',
   # Base64-encoded public keys (not secrets)
   '''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC''',
 ]

@@ -285,31 +285,45 @@ def validate_startup_secrets() -> None:
         )
 
     # Payment gateway key validation (HIGH-8)
-    # Razorpay: must be a live key in production (live keys start with "rzp_live_")
+    # Razorpay: must be a live key in production; staging can use test keys
     razorpay_key = os.getenv("RAZORPAY_KEY_ID", "").strip()
     if not razorpay_key or razorpay_key in ("rzp_test_dummy", ""):
         errors.append(
             "RAZORPAY_KEY_ID is not set or is using the dummy/test placeholder. "
-            "Set a valid Razorpay key (live keys start with 'rzp_live_')."
+            "Set a valid Razorpay key (live keys start with 'rzp_live_', test keys start with 'rzp_test_')."
         )
-    elif env in ("production", "prod", "staging") and not razorpay_key.startswith("rzp_live_"):
+    elif env in ("production", "prod") and not razorpay_key.startswith("rzp_live_"):
         errors.append(
             f"RAZORPAY_KEY_ID appears to be a TEST key ({razorpay_key[:12]}...) in a production environment. "
             "Use a live key (rzp_live_...) for production."
         )
+    elif env == "staging":
+        # Staging: accept test keys (rzp_test_) or live keys (rzp_live_), but reject placeholders
+        if not (razorpay_key.startswith("rzp_live_") or razorpay_key.startswith("rzp_test_")):
+            errors.append(
+                f"RAZORPAY_KEY_ID in staging must be either a live key (rzp_live_...) or test key (rzp_test_...), "
+                f"not a placeholder value ({razorpay_key[:20] if len(razorpay_key) > 20 else razorpay_key}...)."
+            )
 
-    # Stripe: secret key must be set and not a test key in production
+    # Stripe: secret key must be set and not a test key in production; staging can use test keys
     stripe_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
     if not stripe_key:
         errors.append(
             "STRIPE_SECRET_KEY is not set. "
-            "Set a valid Stripe secret key (live keys start with 'sk_live_')."
+            "Set a valid Stripe secret key (live keys start with 'sk_live_', test keys start with 'sk_test_')."
         )
-    elif env in ("production", "prod", "staging") and stripe_key.startswith("sk_test_"):
+    elif env in ("production", "prod") and stripe_key.startswith("sk_test_"):
         errors.append(
             f"STRIPE_SECRET_KEY is a TEST key in a production environment. "
             "Use a live key (sk_live_...) for production."
         )
+    elif env == "staging":
+        # Staging: accept test keys (sk_test_) or live keys (sk_live_), but reject placeholders
+        if not (stripe_key.startswith("sk_live_") or stripe_key.startswith("sk_test_")):
+            errors.append(
+                f"STRIPE_SECRET_KEY in staging must be either a live key (sk_live_...) or test key (sk_test_...), "
+                f"not a placeholder value."
+            )
 
     # Sentry DSN validation
     sentry_dsn = os.getenv("SENTRY_DSN", "").strip()

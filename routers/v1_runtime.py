@@ -23,7 +23,6 @@ from dependencies import get_db
 from services.auth_service import get_current_user_id
 from services.plan_enforcement import (
     enforce_plan, resolve_user_plan, record_request_usage,
-    increment_byok_free_counter,
 )
 from services.plan_config import get_public_plan, FREE, get_features
 from services.energy_ledger import get_energy_ledger
@@ -392,10 +391,10 @@ async def chat_completions(
         cost_usd=cost_usd,
     )
 
-    # FIX-GAP3: Increment BYOK monthly counter for Free plan users post-success.
-    if using_byok and user_plan == FREE:
-        import asyncio as _aio
-        _aio.create_task(increment_byok_free_counter(str(user_id)))
+    # FIX-ISSUE4: BYOK counter increment is now handled by the middleware layer
+    # after the response succeeds (status < 400). This ensures atomic/guaranteed
+    # increment even if the handler crashes. The middleware-based approach
+    # eliminates duplicate increments and race conditions.
 
     # Record request profitability stats
     try:

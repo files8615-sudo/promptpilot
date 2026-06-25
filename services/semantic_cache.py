@@ -91,6 +91,52 @@ STALE_SIMILARITY_THRESHOLD = float(os.getenv("SEM_CACHE_STALE_SIMILARITY", "0.98
 PREFILTER_JACCARD_MIN = float(os.getenv("SEM_CACHE_PREFILTER_JACCARD", "0.60"))
 # v2.5.0: Embedding cache TTL (7 days)
 EMBEDDING_CACHE_TTL = int(os.getenv("SEM_CACHE_EMBEDDING_TTL", "604800"))
+# AI-COST-4: TTL jitter range (default ±10%).  Prevents thundering-herd expiration.
+CACHE_TTL_JITTER_PCT = float(os.getenv("SEM_CACHE_TTL_JITTER_PCT", "0.10"))
+# AI-COST-3: Secret for HMAC-signing cache key tenant scope.
+# MUST be set in production. If unset, cache reads/writes are disabled (fail-closed).
+# Generate with: python -c "import secrets; print(secrets.token_hex(32))"
+_CACHE_HMAC_SECRET_RAW = os.getenv("SEM_CACHE_HMAC_SECRET", "")
+if not _CACHE_HMAC_SECRET_RAW:
+    logger.critical(
+        "SEM_CACHE_HMAC_SECRET is not set. Semantic cache tenant isolation is DISABLED (fail-closed). "
+        "Set this env var to a 32-byte random hex string before deploying."
+    )
+    ENABLE_SEMANTIC_CACHE = False
+    _CACHE_HMAC_SECRET = None
+else:
+    _CACHE_HMAC_SECRET = _CACHE_HMAC_SECRET_RAW.encode()
+
+import hmac as _hmac
+import secrets as _secrets
+
+
+def _jittered_ttl(base_ttl: int) -> int:
+    """AI-COST-4 FIX: Add ±CACHE_TTL_JITTER_PCT random jitter to TTL.
+
+    Without jitter, entries stored during a bulk warm-up all expire at the
+    same second, causing a thundering herd that simultaneously misses to the
+    LLM and blows the monthly AI budget.
+    """
+    jitter = int(base_ttl * CACHE_TTL_JITTER_PCT)
+    return base_ttl + _secrets.randbelow(2 * jitter + 1) - jitter
+
+
+def _signed_tenant_scope(org_id: int | None, user_id: int | None = None) -> str:
+    """AI-COST-3 FIX: Return an HMAC-signed cache namespace for (org_id, user_id).
+
+    The old code used a plain "org:ORG_ID" prefix, which means any request that
+    could guess or enumerate org_id values could potentially read another
+    organisation's cached responses. The HMAC makes the namespace unpredictable.
+    """
+    if _CACHE_HMAC_SECRET is None:
+        raise ValueError(
+            "Cache HMAC secret not configured — semantic cache disabled (fail-closed). "
+            "Set SEM_CACHE_HMAC_SECRET environment variable."
+        )
+    raw = f"org:{org_id or 'global'}:user:{user_id or 'anon'}"
+    mac = _hmac.new(_CACHE_HMAC_SECRET, raw.encode(), "sha256").hexdigest()[:24]
+    return mac
 
 # ── Dynamic thresholds per task type ──────────────────────────
 _DOMAIN_THRESHOLDS: dict[str, float] = {
@@ -126,6 +172,11 @@ _st_model = None
 _st_available = False
 _st_load_attempted = False
 _ST_MODEL_NAME = os.getenv("SEM_CACHE_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+# P8-1 FIX: Pin model revision to prevent silent embedding dimension changes on HuggingFace Hub updates.
+# Generate the revision hash by running:
+#   python -c "from sentence_transformers import SentenceTransformer; m = SentenceTransformer('all-MiniLM-L6-v2'); print(m._model_card_vars)"
+# Or set to a specific git commit SHA from https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+_ST_MODEL_REVISION = os.getenv("SEM_CACHE_EMBEDDING_REVISION", None)  # None = latest (not recommended for prod)
 _ST_EMBEDDING_DIM = 384  # all-MiniLM-L6-v2 dimension
 
 
@@ -135,17 +186,31 @@ def _get_st_model():
     if _st_load_attempted:
         return _st_model
     _st_load_attempted = True
+
+    # P8-1 FIX: Warn operators when model revision is not pinned.
+    if _ST_MODEL_REVISION is None:
+        logger.warning(
+            "SemanticCache: SEM_CACHE_EMBEDDING_REVISION is not set. "
+            "Using latest model version from HuggingFace Hub — a hub update could silently "
+            "change embedding dimensions and invalidate all stored cache vectors. "
+            "Pin the revision by setting SEM_CACHE_EMBEDDING_REVISION=<commit-sha>. "
+            "For production, pre-bake the model into the container image to avoid "
+            "60-120s cold starts and readiness probe failures in restricted egress environments."
+        )
+
     try:
         from sentence_transformers import SentenceTransformer
-        _st_model = SentenceTransformer(_ST_MODEL_NAME)
+        _st_model = SentenceTransformer(_ST_MODEL_NAME, revision=_ST_MODEL_REVISION)
         _st_available = True
         _ST_EMBEDDING_DIM = _st_model.get_sentence_embedding_dimension()
-        logger.info("SemanticCache: sentence-transformers loaded model=%s dim=%d", _ST_MODEL_NAME, _ST_EMBEDDING_DIM)
+        logger.info("SemanticCache: sentence-transformers loaded model=%s revision=%s dim=%d",
+                    _ST_MODEL_NAME, _ST_MODEL_REVISION or "latest", _ST_EMBEDDING_DIM)
     except Exception as _st_err:
         logger.info("SemanticCache: sentence-transformers unavailable (%s), using local n-gram embedder", _st_err)
         _st_model = None
         _st_available = False
     return _st_model
+
 
 # Effective embedding dimension (default; updated after lazy load)
 EMBEDDING_DIM = _ST_EMBEDDING_DIM if _st_available else int(os.getenv("SEM_CACHE_EMBEDDING_DIM", "128"))
@@ -425,9 +490,22 @@ class SemanticCache:
 
     @staticmethod
     def _tenant_scope(org_id: int | None) -> str:
+        """P5-1 FIX: Return HMAC-signed tenant namespace to prevent cross-tenant key enumeration.
+
+        Previously used plain f'org:{org_id}' which allowed predictable Redis key enumeration.
+        Now delegates to _signed_tenant_scope() which HMAC-signs the namespace.
+
+        Raises ValueError if org_id is missing OR if SEM_CACHE_HMAC_SECRET is not configured
+        (fail-closed: better to miss cache than leak cross-tenant data).
+        """
         if org_id is None:
             raise ValueError("org_id is required for semantic cache operations")
-        return f"org:{int(org_id)}"
+        if not _CACHE_HMAC_SECRET:
+            raise ValueError(
+                "SEM_CACHE_HMAC_SECRET is not configured — semantic cache disabled (fail-closed). "
+                "Set this env var to enable the cache."
+            )
+        return _signed_tenant_scope(org_id=org_id)
 
     def _is_near_duplicate(self, query: str, candidate: str, similarity: float) -> bool:
         if similarity < SIMILARITY_THRESHOLD:
@@ -516,20 +594,36 @@ class SemanticCache:
                         decrypted = _decrypt_payload(raw_data if isinstance(raw_data, str) else raw_data.decode())
                         if decrypted:
                             entry = json.loads(decrypted)
-                            age_days = (time.time() - float(entry.get("ts") or 0)) / 86400
-                            logger.info("Prefix reuse cache hit: prefix_hash=%s", prefix_hash)
-                            return {
-                                "cache_hit": True,
-                                "response": entry.get("response"),
-                                "similarity": 1.0,
-                                "intent_match": True,
-                                "cache_id": entry.get("cache_id", ""),
-                                "prompt_hash": entry.get("prompt_hash", ""),
-                                "source": "prefix_reuse",
-                                "age_days": round(age_days, 1),
-                            }
+                            stored_vec = entry.get("embedding")
+                            # P5-3 FIX: Compute actual embedding similarity before declaring a hit.
+                            # Previously returned hardcoded similarity=1.0 and intent_match=True based
+                            # only on the first 200 chars — incorrect for prompts with identical headers
+                            # but different payloads (e.g. document processing pipelines).
+                            if stored_vec and len(stored_vec) == self._embedder.dim:
+                                query_vec_prefix = await self._embedder.embed_cached(prompt, prompt_hash)
+                                effective_threshold = _get_dynamic_threshold(task_type, threshold)
+                                prefix_sim = batch_cosine_similarity(query_vec_prefix, [stored_vec])[0]
+                                query_meta_prefix = {"task_type": task_type, "output_format": output_format}
+                                prefix_intent_ok = _intent_match(query_meta_prefix, entry.get("meta") or {})
+                                if prefix_sim >= effective_threshold:
+                                    age_days = (time.time() - float(entry.get("ts") or 0)) / 86400
+                                    logger.info(
+                                        "Prefix reuse cache hit: prefix_hash=%s sim=%.3f intent=%s",
+                                        prefix_hash, prefix_sim, prefix_intent_ok,
+                                    )
+                                    return {
+                                        "cache_hit": True,
+                                        "response": entry.get("response"),
+                                        "similarity": round(prefix_sim, 4),
+                                        "intent_match": prefix_intent_ok,
+                                        "cache_id": entry.get("cache_id", ""),
+                                        "prompt_hash": entry.get("prompt_hash", ""),
+                                        "source": "prefix_reuse",
+                                        "age_days": round(age_days, 1),
+                                    }
                     except Exception:
                         pass
+
 
         # v2.5.0: Cached embedding lookup
         query_vec = await self._embedder.embed_cached(prompt, prompt_hash)
@@ -803,6 +897,10 @@ class SemanticCache:
             tenant_scope = self._tenant_scope(org_id)
         except ValueError:
             return None
+
+        # AI-COST-4 FIX: Apply jitter to TTL so entries don't all expire at once.
+        effective_ttl = _jittered_ttl(ttl)
+
         cache_id = f"{tenant_scope}:{mode}:{prompt_hash}:{int(time.time())}"
 
         entry = {
@@ -828,9 +926,9 @@ class SemanticCache:
 
         try:
             pipe = r.pipeline()
-            # Store vector + response
+            # Store vector + response (AI-COST-4: use jittered TTL)
             vec_key = f"sem_cache:vec:{tenant_scope}:{cache_id}"
-            pipe.setex(vec_key, ttl, _encrypt_payload(json.dumps(entry, separators=(",", ":"))))
+            pipe.setex(vec_key, effective_ttl, _encrypt_payload(json.dumps(entry, separators=(",", ":"))))
             
             # v3.0: Add to workspace index if available, otherwise default
             idx_key = (

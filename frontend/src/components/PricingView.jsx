@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { Check, KeyRound, ShieldCheck, Users, Zap, Building2, TrendingUp } from 'lucide-react';
+import {
+  Check, KeyRound, ShieldCheck, Users, Zap, Building2, TrendingUp, Briefcase,
+} from 'lucide-react';
 import { PLANS, PLAN_ORDER } from '../lib/plans';
 
 const PLAN_ICONS = {
@@ -7,7 +9,8 @@ const PLAN_ICONS = {
   starter:    <ShieldCheck className="h-5 w-5 text-emerald-400" />,
   pro:        <Zap         className="h-5 w-5 text-violet-400" />,
   team:       <Users       className="h-5 w-5 text-cyan-400" />,
-  enterprise: <Building2   className="h-5 w-5 text-amber-400" />,
+  business:   <Briefcase   className="h-5 w-5 text-amber-400" />,
+  enterprise: <Building2   className="h-5 w-5 text-red-400" />,
 };
 
 const PLAN_BTN_TEXT = {
@@ -15,6 +18,7 @@ const PLAN_BTN_TEXT = {
   starter:    'Get Starter',
   pro:        'Upgrade to Pro',
   team:       'Choose Team',
+  business:   'Choose Business',
   enterprise: 'Contact Sales',
 };
 
@@ -59,8 +63,9 @@ function MarginBadge({ plan, dark }) {
 const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
   const [billingCycle] = useState('monthly');
 
-  // Show free + 3 paid plans (exclude enterprise from main grid)
-  const visibleCodes = ['free', 'starter', 'pro', 'team'];
+  // Main grid: Free, Starter, Pro, Team, Business (5 plans)
+  // Enterprise shown separately in the dedicated enterprise strip below
+  const visibleCodes = ['free', 'starter', 'pro', 'team', 'business'];
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10">
@@ -77,22 +82,28 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
         </div>
       </div>
 
-      {/* Plan cards */}
-      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4 max-w-6xl mx-auto">
+      {/* Plan cards — 5-column grid on desktop */}
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-5 max-w-7xl mx-auto">
         {visibleCodes.map((code) => {
           const plan = PLANS[code];
           const isHighlight = plan.highlight;
+          const isBusiness  = code === 'business';
 
           return (
             <div
               key={code}
-              className={`relative flex flex-col rounded-xl border p-6 shadow-sm transition-all duration-200 hover:shadow-md ${
+              className={`relative flex flex-col rounded-xl border p-5 shadow-sm transition-all duration-200 hover:shadow-md ${
                 darkMode ? 'border-slate-700 bg-slate-800' : 'border-slate-200 bg-white'
-              } ${isHighlight ? 'ring-2 ring-violet-500 shadow-violet-500/10' : ''}`}
+              } ${isHighlight ? 'ring-2 ring-violet-500 shadow-violet-500/10' : ''
+              } ${isBusiness ? 'ring-2 ring-amber-500/60 shadow-amber-500/10' : ''}`}
             >
-              {/* Popular badge */}
+              {/* Badge (Most Popular / Best Value) */}
               {plan.badge && (
-                <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-violet-600 px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow">
+                <span
+                  className={`absolute -top-3 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide text-white shadow ${
+                    isBusiness ? 'bg-amber-500' : 'bg-violet-600'
+                  }`}
+                >
                   {plan.badge}
                 </span>
               )}
@@ -103,14 +114,14 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
                   {PLAN_ICONS[code]}
                 </div>
                 <div>
-                  <h3 className={`text-lg font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>{plan.name}</h3>
+                  <h3 className={`text-base font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>{plan.name}</h3>
                   <p className={`text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>{plan.runtimeMode}</p>
                 </div>
               </div>
 
               {/* Price */}
               <div className="mb-4">
-                <div className={`text-3xl font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                <div className={`text-2xl font-black ${darkMode ? 'text-white' : 'text-slate-900'}`}>
                   {plan.displayPriceInr}
                 </div>
                 {plan.priceInr > 0 && (
@@ -118,7 +129,7 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
                     ≈ {plan.displayPriceUsd} · {plan.messagesPerMonth.toLocaleString()} msgs/mo
                   </div>
                 )}
-                {plan.priceInr === 0 && code !== 'enterprise' && (
+                {plan.priceInr === 0 && (
                   <div className={`mt-0.5 text-xs ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
                     {plan.messagesPerMonth} msgs/mo · BYOK only
                   </div>
@@ -126,7 +137,7 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
               </div>
 
               {/* Tagline */}
-              <p className={`mb-4 text-sm leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+              <p className={`mb-4 text-xs leading-relaxed ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
                 {plan.tagline}
               </p>
 
@@ -137,17 +148,17 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
               {showMargins && <MarginBadge plan={plan} dark={darkMode} />}
 
               {/* Features */}
-              <ul className="mb-6 flex-1 space-y-2.5">
+              <ul className="mb-5 flex-1 space-y-2">
                 {plan.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2.5">
-                    <Check className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-500" />
-                    <span className={`text-sm ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{f}</span>
+                  <li key={f} className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-emerald-500" />
+                    <span className={`text-xs ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>{f}</span>
                   </li>
                 ))}
               </ul>
 
               {/* Limits strip */}
-              <div className={`mb-5 rounded-lg border p-3 text-xs space-y-1 ${darkMode ? 'border-slate-700 text-slate-400' : 'border-slate-100 text-slate-500'}`}>
+              <div className={`mb-4 rounded-lg border p-3 text-xs space-y-1 ${darkMode ? 'border-slate-700 text-slate-400' : 'border-slate-100 text-slate-500'}`}>
                 <div className="flex justify-between">
                   <span>Rate limit</span>
                   <span className="font-semibold">{plan.limits.ratePerMinute} req/min</span>
@@ -155,6 +166,10 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
                 <div className="flex justify-between">
                   <span>Context window</span>
                   <span className="font-semibold">{(plan.limits.contextTokens / 1000).toFixed(0)}K tokens</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Max output</span>
+                  <span className="font-semibold">{(plan.maxTokensPerRequest / 1000).toFixed(0)}K tokens</span>
                 </div>
                 <div className="flex justify-between">
                   <span>History</span>
@@ -171,13 +186,11 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
               {/* CTA */}
               <button
                 onClick={() => onSelectPlan(code)}
-                className={`w-full rounded-lg px-4 py-3 text-sm font-bold transition-all duration-150 ${
+                className={`w-full rounded-lg px-4 py-2.5 text-sm font-bold transition-all duration-150 ${
                   isHighlight
                     ? 'bg-violet-600 text-white hover:bg-violet-700 shadow-lg shadow-violet-500/20'
-                    : code === 'enterprise'
-                      ? darkMode
-                        ? 'border border-amber-500/50 bg-transparent text-amber-400 hover:bg-amber-500/10'
-                        : 'border border-amber-400 bg-transparent text-amber-600 hover:bg-amber-50'
+                    : isBusiness
+                      ? 'bg-amber-500 text-white hover:bg-amber-600 shadow-lg shadow-amber-500/20'
                       : darkMode
                         ? 'bg-slate-700 text-white hover:bg-slate-600'
                         : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -191,16 +204,18 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
       </div>
 
       {/* Enterprise row */}
-      <div className={`mt-8 mx-auto max-w-6xl rounded-xl border p-6 ${darkMode ? 'border-slate-700 bg-slate-800/50' : 'border-slate-200 bg-slate-50'}`}>
+      <div className={`mt-8 mx-auto max-w-7xl rounded-xl border p-6 ${darkMode ? 'border-red-900/40 bg-red-950/20' : 'border-red-100 bg-red-50/50'}`}>
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${darkMode ? 'bg-slate-700' : 'bg-white border border-slate-200'}`}>
               {PLAN_ICONS.enterprise}
             </div>
             <div>
-              <h3 className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>Enterprise</h3>
+              <h3 className={`font-bold ${darkMode ? 'text-white' : 'text-slate-900'}`}>
+                Enterprise — ₹9,999/mo
+              </h3>
               <p className={`text-sm ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
-                Dedicated routing · Claude Sonnet + GPT-4o · SLA · Tenant isolation · Custom pricing
+                25,000 msgs · Claude Sonnet 4 (40%) + GPT-5 (20%) + Gemini 2.5 Pro · SSO · Tenant isolation · Unlimited seats
               </p>
             </div>
           </div>
@@ -208,17 +223,17 @@ const PricingView = ({ onSelectPlan, darkMode, showMargins = false }) => {
             onClick={() => onSelectPlan('enterprise')}
             className={`flex-shrink-0 rounded-lg border px-6 py-2.5 text-sm font-bold transition ${
               darkMode
-                ? 'border-amber-500/50 text-amber-400 hover:bg-amber-500/10'
-                : 'border-amber-400 text-amber-600 hover:bg-amber-50'
+                ? 'border-red-500/50 text-red-400 hover:bg-red-500/10'
+                : 'border-red-400 text-red-600 hover:bg-red-50'
             }`}
           >
-            Contact Sales
+            Get Enterprise
           </button>
         </div>
       </div>
 
       {/* FAQ strip */}
-      <div className={`mt-10 text-center text-sm ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
+      <div className={`mt-8 text-center text-sm ${darkMode ? 'text-slate-500' : 'text-slate-400'}`}>
         All plans include a 7-day free trial · Payments via Razorpay UPI / Cards · Cancel anytime
       </div>
     </div>

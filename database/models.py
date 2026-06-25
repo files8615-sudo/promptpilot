@@ -373,6 +373,10 @@ class Plan(Base):
     max_workspaces = Column(Integer, default=1)
     price_inr = Column(Numeric(18, 8), default=0.0)
     active = Column(Boolean, default=True)
+    # Enforcement fields (nullable for backward compatibility)
+    managed_cost_ceiling_usd = Column(Numeric(10, 4), nullable=True)
+    rate_limit_per_minute = Column(Integer, nullable=True)
+    byok_request_cap = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
 

@@ -142,6 +142,9 @@ class TestByokFreePlanQuota:
                 "services.plan_enforcement._check_byok_free_quota",
                 AsyncMock(return_value=(True, 10)),  # still has quota
             ),
+            # FIX-ISSUE4: enforce_plan no longer calls increment_byok_free_counter;
+            # the counter is now incremented by the middleware after response success.
+            # No need to mock increment_byok_free_counter for this test.
         ):
             ctx = await enforce_plan(
                 user_id="42",
@@ -334,7 +337,7 @@ class TestWebhookCacheInvalidation:
             result = await proc._handle_payment_captured(self._make_db(), event, "evt_1")
 
         assert result["status"] == "processed"
-        invalidate_mock.assert_awaited_once_with("42")
+        invalidate_mock.assert_awaited_once_with("42", downgrade_to=None)
 
     @pytest.mark.asyncio
     async def test_razorpay_subscription_charged_invalidates_cache(self):
@@ -363,7 +366,7 @@ class TestWebhookCacheInvalidation:
             result = await proc._handle_subscription_charged(self._make_db(), event, "evt_2")
 
         assert result["status"] == "processed"
-        invalidate_mock.assert_awaited_once_with("42")
+        invalidate_mock.assert_awaited_once_with("42", downgrade_to=None)
 
     @pytest.mark.asyncio
     async def test_stripe_checkout_completed_invalidates_cache(self):
@@ -394,7 +397,7 @@ class TestWebhookCacheInvalidation:
             result = await proc._handle_checkout_completed(self._make_db(), event, "evt_3")
 
         assert result["status"] == "processed"
-        invalidate_mock.assert_awaited_once_with("55")
+        invalidate_mock.assert_awaited_once_with("55", downgrade_to=None)
 
     @pytest.mark.asyncio
     async def test_stripe_subscription_updated_invalidates_cache(self):
@@ -417,7 +420,7 @@ class TestWebhookCacheInvalidation:
             result = await proc._handle_subscription_updated(self._make_db(), event, "evt_4")
 
         assert result["status"] == "logged"
-        invalidate_mock.assert_awaited_once_with("77")
+        invalidate_mock.assert_awaited_once_with("77", downgrade_to=None)
 
     @pytest.mark.asyncio
     async def test_stripe_subscription_deleted_invalidates_cache(self):
@@ -478,7 +481,7 @@ class TestWebhookCacheInvalidation:
             result = await proc._handle_invoice_paid(self._make_db(), event, "evt_6")
 
         assert result["status"] == "processed"
-        invalidate_mock.assert_awaited_once_with("33")
+        invalidate_mock.assert_awaited_once_with("33", downgrade_to=None)
 
     @pytest.mark.asyncio
     async def test_stripe_invoice_paid_first_charge_skipped(self):

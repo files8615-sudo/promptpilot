@@ -136,7 +136,22 @@ class EnergyLedgerService:
         existing = await db.execute(
             select(EnergyLedger).where(EnergyLedger.idempotency_key == idempotency_key)
         )
-        row = existing.scalar_one()
+        # LEDGER-5 FIX: Use scalar_one_or_none() to guard against the row being
+        # concurrently deleted (e.g. admin cleanup) between the insert and re-query.
+        row = existing.scalar_one_or_none()
+        if row is None:
+            # Edge case: insert skipped due to conflict, but row was deleted concurrently.
+            # Treat as a successful no-op (idempotent) — return a synthetic entry.
+            logger.warning(
+                "EnergyLedger: duplicate key=%s but row not found after conflict — "
+                "likely concurrent deletion; returning synthetic no-op entry",
+                idempotency_key,
+            )
+            return EnergyEntry(
+                id=-1, user_id=user_id, delta_points=delta_points, reason=reason,
+                idempotency_key=idempotency_key, related_request_id=related_request_id,
+                balance_after=None, was_duplicate=True,
+            )
         logger.info("EnergyLedger: duplicate key=%s returning id=%d", idempotency_key, row.id)
         return self._to_entry(row, was_duplicate=True)
 

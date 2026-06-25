@@ -22,6 +22,7 @@ MODEL_METRICS = {
     "gemini-1.5-pro":          {"provider": "gemini", "latency": 700,  "cost": 3.50,  "quality": 9.2},
     # ── Anthropic ─────────────────────────────────────────────────────────────
     "claude-haiku-3-5":              {"provider": "claude", "latency": 300,  "cost": 0.25,  "quality": 8.8},
+    "claude-3-haiku-20240307":       {"provider": "claude", "latency": 300,  "cost": 0.25,  "quality": 8.0},
     "claude-3-5-sonnet-20241022":    {"provider": "claude", "latency": 900,  "cost": 3.00,  "quality": 9.8},
     # ── OpenAI ────────────────────────────────────────────────────────────────
     "gpt-4o-mini":             {"provider": "openai", "latency": 400,  "cost": 0.15,  "quality": 8.5},

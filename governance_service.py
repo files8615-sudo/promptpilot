@@ -194,6 +194,9 @@ class GovernanceService:
 
         Safe to call multiple times — uses GET-OR-CREATE with UPDATE so
         stale prices/limits in an already-seeded DB are fixed on next startup.
+
+        Canonical ladder (June 2026):
+          Free ₹0 → Starter ₹99 → Pro ₹599 → Team ₹1,999 → Business ₹4,999 → Enterprise ₹9,999
         """
         # ── Free ──────────────────────────────────────────────────────────
         result = await self.db.execute(select(Plan).filter(Plan.code == "free"))
@@ -204,21 +207,32 @@ class GovernanceService:
                 name="Free",
                 monthly_prompt_limit=100,   # matches plan_config.PLAN_QUOTAS[FREE]
                 max_workspaces=1,
-                price_inr=0.0,
+                price_inr=0.0,              # ₹0 — BYOK only
                 active=True,
             )
             self.db.add(plan)
         else:
-            # Reconcile stale DB rows
             plan.monthly_prompt_limit = 100
             plan.price_inr = 0.0
 
         await self.db.flush()
 
-        # ── NOTE: "starter" was deprecated (maps to FREE in plan_config.py).
-        # ──       It is intentionally omitted from new seeds.
-        # ──       Existing starter subscriptions are automatically normalised
-        # ──       by plan_from_db_code() → "free" at runtime.
+        # ── Starter ───────────────────────────────────────────────────────
+        result = await self.db.execute(select(Plan).filter(Plan.code == "starter"))
+        starter = result.scalars().first()
+        if not starter:
+            self.db.add(Plan(
+                code="starter",
+                name="Starter",
+                monthly_prompt_limit=500,   # matches plan_config.PLAN_QUOTAS[STARTER]
+                max_workspaces=1,
+                price_inr=99.0,             # ₹99 — matches plan_config.PLAN_PRICING[STARTER]
+                active=True,
+            ))
+        else:
+            starter.name = "Starter"
+            starter.monthly_prompt_limit = 500
+            starter.price_inr = 99.0
 
         # ── Pro ───────────────────────────────────────────────────────────
         result = await self.db.execute(select(Plan).filter(Plan.code == "pro"))
@@ -229,13 +243,13 @@ class GovernanceService:
                 name="Pro",
                 monthly_prompt_limit=1500,  # matches plan_config.PLAN_QUOTAS[PRO]
                 max_workspaces=1,
-                price_inr=830.0,            # ₹830 / $10 — matches plan_config.PLAN_PRICING[PRO]
+                price_inr=599.0,            # ₹599 — matches plan_config.PLAN_PRICING[PRO]
                 active=True,
             ))
         else:
             pro.name = "Pro"
             pro.monthly_prompt_limit = 1500
-            pro.price_inr = 830.0
+            pro.price_inr = 599.0
 
         # ── Team ──────────────────────────────────────────────────────────
         result = await self.db.execute(select(Plan).filter(Plan.code == "team"))
@@ -246,13 +260,30 @@ class GovernanceService:
                 name="Team",
                 monthly_prompt_limit=6000,  # matches plan_config.PLAN_QUOTAS[TEAM]
                 max_workspaces=5,
-                price_inr=2075.0,           # ₹2,075 / $25 — matches plan_config.PLAN_PRICING[TEAM]
+                price_inr=1999.0,           # ₹1,999 — matches plan_config.PLAN_PRICING[TEAM]
                 active=True,
             ))
         else:
             team.name = "Team"
             team.monthly_prompt_limit = 6000
-            team.price_inr = 2075.0
+            team.price_inr = 1999.0
+
+        # ── Business ──────────────────────────────────────────────────────
+        result = await self.db.execute(select(Plan).filter(Plan.code == "business"))
+        business = result.scalars().first()
+        if not business:
+            self.db.add(Plan(
+                code="business",
+                name="Business",
+                monthly_prompt_limit=15000,  # matches plan_config.PLAN_QUOTAS[BUSINESS]
+                max_workspaces=15,
+                price_inr=4999.0,            # ₹4,999 — matches plan_config.PLAN_PRICING[BUSINESS]
+                active=True,
+            ))
+        else:
+            business.name = "Business"
+            business.monthly_prompt_limit = 15000
+            business.price_inr = 4999.0
 
         # ── Enterprise ────────────────────────────────────────────────────
         result = await self.db.execute(select(Plan).filter(Plan.code == "enterprise"))
@@ -263,13 +294,13 @@ class GovernanceService:
                 name="Enterprise",
                 monthly_prompt_limit=100000,  # matches plan_config.PLAN_QUOTAS[ENTERPRISE]
                 max_workspaces=9999,
-                price_inr=0.0,               # 0 = custom / contact-sales
+                price_inr=9999.0,             # ₹9,999 — matches plan_config.PLAN_PRICING[ENTERPRISE]
                 active=True,
             ))
         else:
             enterprise.name = "Enterprise"
             enterprise.monthly_prompt_limit = 100000
-            enterprise.price_inr = 0.0      # reset stale ₹9,999 value
+            enterprise.price_inr = 9999.0
 
         await self.db.commit()
         await self.db.refresh(plan)

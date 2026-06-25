@@ -61,6 +61,8 @@ class PlanContext:
     cost_usd_today: float           # user's spend so far today
     cost_usd_month: float           # user's spend so far this month
     is_abuse_flagged: bool          # True if spike detected
+    using_byok: bool = False        # True if this request used a BYOK key
+    byok_remaining: int = 0         # remaining BYOK monthly requests (Free plan only)
 
     def to_exception(self) -> HTTPException:
         """Raises appropriate HTTP error based on block reason."""
@@ -153,6 +155,11 @@ async def invalidate_plan_cache(user_id: str, downgrade_to: str = "free") -> Non
     ensures the cache reflects the correct (lower) plan even when the delete
     fails — the short TTL then self-heals within seconds.
 
+    P3-3 FIX (multi-pod): Also publishes a Redis pub/sub message on channel
+    'plan_cache_invalidate' so all other worker pods immediately drop their
+    local in-memory plan_cache entry for this user_id.  Without this, each pod
+    independently holds a 2-minute stale window after a downgrade/cancellation.
+
     Pass downgrade_to='free' (default) for cancellations.
     Pass downgrade_to=None to just invalidate without overwriting (upgrades).
     """
@@ -175,6 +182,24 @@ async def invalidate_plan_cache(user_id: str, downgrade_to: str = "free") -> Non
         fallback_value=None,
         label="plan_cache_del",
     )
+
+    # P3-3 FIX: Broadcast invalidation to all pods via pub/sub.
+    # Each pod must subscribe to 'plan_cache_invalidate' and evict its local cache.
+    # The message format is "user_id:new_plan" so subscribers know what to write.
+    try:
+        pubsub_message = f"{user_id}:{downgrade_to or 'invalidate'}"
+        await wrapper.execute(
+            lambda r: r.publish("plan_cache_invalidate", pubsub_message),
+            fallback_value=None,
+            label="plan_cache_pubsub_invalidate",
+        )
+        logger.info(
+            "plan_cache.broadcast_invalidate user_id=%s downgrade_to=%s",
+            user_id, downgrade_to,
+        )
+    except Exception as exc:
+        # Non-fatal: other pods will still self-heal within PLAN_CACHE_TTL seconds.
+        logger.warning("plan_cache pub/sub invalidate failed for user %s: %s", user_id, exc)
 
 
 
@@ -426,6 +451,14 @@ async def enforce_plan(
     elif features.advanced_models and tier_override == "cheap":
         pass  # respect cost downgrade even for PRO
 
+    # FIX-ISSUE4: Do NOT increment the counter here — it is now handled by
+    # the middleware layer after the response succeeds (status < 400).
+    # This ensures the counter is incremented exactly once per successful
+    # request, even if the handler crashes after enforce_plan() returns.
+    # The byok_remaining value is intentionally the PRE-increment value so
+    # callers can surface "N requests remaining" to the user at request time.
+    # (Unchanged Behavior §3.11 — byok_remaining is still returned in PlanContext)
+
     return PlanContext(
         user_id=user_id,
         plan_code=plan,
@@ -439,6 +472,8 @@ async def enforce_plan(
         cost_usd_today=daily_cost,
         cost_usd_month=monthly_cost,
         is_abuse_flagged=is_abusive,
+        using_byok=using_byok,
+        byok_remaining=byok_remaining,
     )
 
 

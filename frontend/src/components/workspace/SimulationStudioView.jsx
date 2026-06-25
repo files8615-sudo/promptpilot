@@ -44,16 +44,19 @@ export default function SimulationStudioView() {
                 <div>
                   <label className="text-xs text-secondary font-bold uppercase mb-2 block">Primary Target</label>
                   <select className="input-base input-dark w-full appearance-none">
-                    <option>anthropic-claude-3-opus</option>
-                    <option>openai-gpt-4o</option>
-                    <option>gemini-1.5-pro</option>
+                    <option>groq-llama-3.3-70b</option>
+                    <option>gemini-2.5-flash</option>
+                    <option>claude-haiku-3-5</option>
+                    <option>gpt-5-mini</option>
+                    <option>claude-sonnet-4</option>
                   </select>
                 </div>
                 <div>
                   <label className="text-xs text-secondary font-bold uppercase mb-2 block">Fallback Target</label>
                   <select className="input-base input-dark w-full appearance-none">
-                    <option>openai-gpt-4-turbo</option>
-                    <option>anthropic-claude-3-sonnet</option>
+                    <option>gemini-2.5-pro</option>
+                    <option>claude-sonnet-4</option>
+                    <option>gpt-5</option>
                   </select>
                 </div>
                 <div>

@@ -13,8 +13,13 @@ branch_labels = None
 depends_on = None
 
 def upgrade() -> None:
-    op.add_column('users', sa.Column('api_key', sa.String(length=255), nullable=True))
-    op.create_index('ix_users_api_key', 'users', ['api_key'], unique=True)
+    bind = op.get_bind()
+    from sqlalchemy.engine.reflection import Inspector
+    inspector = Inspector.from_engine(bind)
+    columns = [c['name'] for c in inspector.get_columns('users')]
+    if 'api_key' not in columns:
+        op.add_column('users', sa.Column('api_key', sa.String(length=255), nullable=True))
+        op.create_index('ix_users_api_key', 'users', ['api_key'], unique=True)
 
 def downgrade() -> None:
     op.drop_index('ix_users_api_key', table_name='users')

@@ -219,7 +219,9 @@ export const SOFT_NUDGE_AT     = 3;
 
 /** Plan upgrade nudge messages */
 export const PLAN_UPGRADE_NUDGE = {
-  free:    'You\'re on the Free plan (50 msgs/mo). Upgrade to Starter for ₹99/mo.',
-  starter: 'You\'re on Starter (500 msgs/mo). Upgrade to Pro for ₹599/mo and unlock multi-model routing.',
-  pro:     'You\'re on Pro (1,500 msgs/mo). Upgrade to Team for ₹1,999/mo and unlock shared workspace.',
+  free:     'You\'re on the Free plan (50 msgs/mo, BYOK). Upgrade to Starter for ₹99/mo — no API key needed.',
+  starter:  'You\'re on Starter (500 msgs/mo). Upgrade to Pro for ₹599/mo and unlock Claude Haiku 3.5 multi-model routing.',
+  pro:      'You\'re on Pro (1,500 msgs/mo). Upgrade to Team for ₹1,999/mo and unlock shared workspace + 6,000 msgs.',
+  team:     'You\'re on Team (6,000 msgs/mo). Upgrade to Business for ₹4,999/mo and unlock 15,000 msgs + 15 seats.',
+  business: 'You\'re on Business (15,000 msgs/mo). Upgrade to Enterprise for ₹9,999/mo and unlock Claude Sonnet 4, SSO & unlimited seats.',
 };

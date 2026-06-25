@@ -16,18 +16,26 @@ USD_TO_INR = float(os.getenv("INR_TO_USD_RATE", os.getenv("USD_TO_INR", "83.0"))
 PROVIDER_COSTS_USD_PER_1M: dict[str, tuple[float, float]] = {
     # Groq (Llama 3.3 70B)
     "groq-llama-3":            (0.59,  0.79),
+    "groq-llama-3-70b":        (0.59,  0.79),
     # Groq (Llama 3.1 8B — economy tier for STARTER)
     "groq-llama-3-8b":         (0.05,  0.08),
     # Google Gemini 2.0 Flash
     "google-gemini-flash":     (0.075, 0.30),
+    # Google Gemini 2.5 Pro
+    "google-gemini-pro":       (1.25,  10.00),
     # Anthropic Claude Haiku 3.5
     "anthropic-claude-haiku":  (0.25,  1.25),
+    "claude-3-haiku-20240307": (0.25,  1.25),
     # Anthropic Claude Sonnet 4.5
     "anthropic-claude-sonnet": (3.00, 15.00),
     # OpenAI GPT-4o Mini
     "openai-gpt4o-mini":       (0.15,  0.60),
     # OpenAI GPT-4o
     "openai-gpt4o":            (5.00, 15.00),
+    # OpenAI GPT-5 Mini
+    "openai-gpt5-mini":        (0.40,  1.60),
+    # OpenAI GPT-5
+    "openai-gpt5":             (10.00, 40.00),
     # Fallback / unknown
     "default":                 (1.00,  3.00),
 }

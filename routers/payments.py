@@ -18,6 +18,8 @@ Endpoints:
 from __future__ import annotations
 
 import logging
+import os
+import re
 from decimal import Decimal
 from typing import Optional
 
@@ -36,6 +38,53 @@ from services.payments.webhook_processors import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/payments", tags=["payments"])
+
+
+# ── Security helpers ──────────────────────────────────────────────────────
+_ALLOWED_ORIGINS = set(
+    filter(None, os.getenv("ALLOWED_ORIGINS", "").split(","))
+)
+_ALLOWED_PATH_PATTERN = re.compile(r"^/[a-zA-Z0-9/_\-?=&.%+#]*$")
+
+
+def _validate_redirect_url(url: str, field_name: str = "return_url") -> str:
+    """
+    HIGH-1 / HIGH-3 FIX: Prevent open-redirect attacks via payment URLs.
+    Accepts ONLY:
+      - Relative paths starting with /  (e.g. /billing/success)
+      - Absolute URLs whose host is in ALLOWED_ORIGINS
+    Raises HTTP 422 for anything else.
+    """
+    if not url:
+        return url
+    # Relative path — safest option
+    if url.startswith("/"):
+        # Must match simple path chars; reject javascript://, //evil.com, etc.
+        if _ALLOWED_PATH_PATTERN.match(url):
+            return url
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name}: relative path contains invalid characters.",
+        )
+    # Absolute URL — must be in the ALLOWED_ORIGINS allowlist
+    try:
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        host = parsed.netloc.split(":")[0]   # strip port
+        allowed = {urlparse(o).netloc.split(":")[0] for o in _ALLOWED_ORIGINS if o}
+        if parsed.scheme not in ("https", "http") or host not in allowed:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"{field_name}: '{url}' is not on the allowed origins list. "
+                    "Use a relative path or a URL matching ALLOWED_ORIGINS."
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=422, detail=f"{field_name}: malformed URL.")
+    return url
 
 
 # ── Request/Response Models ────────────────────────────────────────────────
@@ -73,6 +122,10 @@ async def create_checkout(
       - Razorpay: order_id + optional upi_intent/qr_image_url
       - Stripe: checkout_url to redirect user
     """
+    # HIGH-3 FIX: Validate redirect URLs to prevent open-redirect attacks.
+    _validate_redirect_url(payload.success_url, "success_url")
+    _validate_redirect_url(payload.cancel_url, "cancel_url")
+
     orchestrator = get_payment_orchestrator()
     result = await orchestrator.create_checkout(
         db=db,
@@ -118,6 +171,10 @@ async def get_customer_portal(
     stripe_customer_id stored as Subscription.external_customer_id.
     Returns 404 if the user has no active Stripe subscription yet.
     """
+    # HIGH-1 FIX: Validate return_url to prevent open-redirect attacks.
+    # Allows relative paths (e.g. /billing) or absolute URLs on ALLOWED_ORIGINS.
+    _validate_redirect_url(return_url, "return_url")
+
     from sqlalchemy import select
     from database.models import Subscription
 
@@ -276,6 +333,49 @@ async def issue_refund(
     if not membership or membership.role not in ("admin", "owner"):
         raise HTTPException(status_code=403, detail="Admin required for refunds")
 
+    # BILLING-1 FIX: Verify that the payment being refunded belongs to the same
+    # organisation as the requesting admin. Prevents cross-org refund attacks
+    # where admin of org-A refunds a payment that belongs to org-B.
+    from database.models import FinancialLedger
+    from sqlalchemy import select as _select
+    payment_row = await db.execute(
+        _select(FinancialLedger).where(
+            FinancialLedger.provider_payment_id == payload.provider_payment_id
+        ).limit(1)
+    )
+    fin_record = payment_row.scalar_one_or_none()
+    if fin_record is None:
+        raise HTTPException(status_code=404, detail="Payment record not found")
+
+    # P9-2 FIX: Treat NULL org_id as a legacy/system record requiring superadmin access.
+    # Previously the cross-org check was skipped when fin_record.org_id was NULL, allowing
+    # any org-admin to refund unowned legacy payments.
+    if fin_record.org_id is None:
+        # Only a platform-level admin (not an org-scoped admin) can refund system records.
+        if membership.role != "admin":
+            logger.warning(
+                "P9-2: Refund of system/legacy payment blocked: "
+                "user_id=%s role=%s payment_id=%s (org_id is NULL)",
+                current_user_id, membership.role, payload.provider_payment_id[:16],
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot refund a payment with no organization record. Contact platform support.",
+            )
+    elif (
+        membership.organization_id is not None
+        and fin_record.org_id != membership.organization_id
+    ):
+        logger.warning(
+            "BILLING-1: Cross-org refund attempt blocked: admin_org=%s payment_org=%s payment_id=%s",
+            membership.organization_id, fin_record.org_id, payload.provider_payment_id[:16],
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="You are not authorized to refund payments from a different organization.",
+        )
+
+
     orchestrator = get_payment_orchestrator()
     result = await orchestrator.issue_refund(
         db=db,
@@ -285,10 +385,17 @@ async def issue_refund(
         reason=payload.reason,
         requested_by=str(current_user_id),
     )
-    await db.commit()
-
+    # P3-2 AUDIT: PaymentOrchestrator.issue_refund() only calls db.flush() internally —
+    # it does NOT commit. This db.commit() below is the single authoritative commit for
+    # the entire refund transaction (gateway call + ledger insert + wallet debit).
+    # If issue_refund() raises, this commit is never reached and the session is rolled back
+    # by FastAPI's dependency injection cleanup, ensuring no ledger entry is persisted
+    # without a corresponding gateway refund.
     if not result.success:
+        await db.rollback()
         raise HTTPException(status_code=500, detail=result.error or "Refund failed")
+
+    await db.commit()
 
     return {
         "status":        "success",

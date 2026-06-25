@@ -43,6 +43,10 @@ _EXEMPT_PATHS = frozenset({
     "/auth/mfa/verify",
     "/auth/mfa/enroll",
     "/auth/mfa/confirm",
+    # OAuth PKCE flow — public auth endpoints, not subject to idempotency enforcement
+    "/auth/oauth/authorize",
+    "/auth/oauth/callback",
+    "/auth/oauth/token",
     "/health",
     "/metrics",
     "/ws",

@@ -47,7 +47,9 @@ async def test_byok_free_quota_enforcement():
         assert ctx.allowed, f"Request {i+1} should be allowed (within limit)"
         assert ctx.plan_code == FREE
         
-        # Increment counter (simulating successful request completion)
+        # FIX-ISSUE4: enforce_plan no longer increments the counter internally.
+        # In production, the middleware increments after response success.
+        # For this test, we need to manually increment to simulate successful requests.
         await increment_byok_free_counter(user_id)
     
     # The (BYOK_FREE_MONTHLY_LIMIT + 1)th request should be BLOCKED

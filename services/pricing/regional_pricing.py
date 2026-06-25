@@ -1,13 +1,18 @@
 """
 Regional Pricing Engine - INR/USD with Razorpay/Stripe split.
 
-Canonical subscription ladder:
-  - Free:    $0/mo  | INR 0/mo    | BYOK-only
-  - Starter: $3/mo  | INR 249/mo  | strict managed credit pool
-  - Pro:     $10/mo | INR 830/mo  | larger managed credit pool
-  - Team:    $25/mo | INR 2075/mo | shared workspace and priority routing
+Canonical subscription ladder (June 2026):
+  - Free:     ₹0/mo   | $0/mo    | BYOK-only, 50 req/mo cap
+  - Starter:  ₹99/mo  | $1.19/mo | 500 msgs, Groq 8B + Gemini Flash routing
+  - Pro:      ₹599/mo | $7.22/mo | 1,500 msgs, Groq 70B + Haiku + Flash routing
+  - Team:     ₹1,999/mo | $24.08/mo | 6,000 msgs, Haiku primary, 5 seats
+  - Business: ₹4,999/mo | $60.23/mo | 15,000 msgs, Haiku 40%, 15 seats [NEW]
+  - Enterprise: ₹9,999/mo | $120.47/mo | 25,000 msgs, Sonnet 4 primary, unlimited seats
 
-Legacy codes such as pro_plus, business, and enterprise normalize to team.
+Payment gateways:
+  - India (IN): Razorpay with GST (18%)
+  - EU: Stripe with local VAT
+  - International: Stripe, no tax
 """
 from __future__ import annotations
 
@@ -38,47 +43,73 @@ PLAN_REGISTRY: dict[str, dict] = {
     },
     "starter": {
         "name": "Starter",
-        "price_usd": Decimal("3.00"),
-        "price_inr": Decimal("249.00"),
-        "energy_points": 600,
-        "modes": ["fast", "balanced"],
+        "price_usd": Decimal("1.19"),
+        "price_inr": Decimal("99.00"),
+        "energy_points": 500,
+        "modes": ["fast"],
         "max_concurrent": 2,
         "rate_limit_rpm": 20,
         "context_window_k": 8,
         "is_subscription": True,
         "is_topup": False,
-        "target_margin_pct": 65.0,
+        "target_margin_pct": 96.6,
     },
     "pro": {
         "name": "Pro",
-        "price_usd": Decimal("10.00"),
-        "price_inr": Decimal("830.00"),
-        "energy_points": 3000,
+        "price_usd": Decimal("7.22"),
+        "price_inr": Decimal("599.00"),
+        "energy_points": 1500,
         "modes": ["fast", "balanced", "coding", "long_context"],
         "max_concurrent": 5,
         "rate_limit_rpm": 60,
         "context_window_k": 32,
         "is_subscription": True,
         "is_topup": False,
-        "target_margin_pct": 65.0,
+        "target_margin_pct": 89.0,
     },
     "team": {
         "name": "Team",
-        "price_usd": Decimal("25.00"),
-        "price_inr": Decimal("2075.00"),
-        "energy_points": 9000,
+        "price_usd": Decimal("24.08"),
+        "price_inr": Decimal("1999.00"),
+        "energy_points": 6000,
         "modes": ["fast", "balanced", "deep", "coding", "long_context", "enterprise_safe"],
         "max_concurrent": 10,
         "rate_limit_rpm": 120,
         "context_window_k": 64,
         "is_subscription": True,
         "is_topup": False,
-        "target_margin_pct": 68.0,
+        "target_margin_pct": 87.3,
+    },
+    "business": {
+        "name": "Business",
+        "price_usd": Decimal("60.23"),
+        "price_inr": Decimal("4999.00"),
+        "energy_points": 15000,
+        "modes": ["fast", "balanced", "deep", "coding", "long_context", "enterprise_safe"],
+        "max_concurrent": 15,
+        "rate_limit_rpm": 300,
+        "context_window_k": 128,
+        "is_subscription": True,
+        "is_topup": False,
+        "target_margin_pct": 88.3,
+    },
+    "enterprise": {
+        "name": "Enterprise",
+        "price_usd": Decimal("120.47"),
+        "price_inr": Decimal("9999.00"),
+        "energy_points": 25000,
+        "modes": ["fast", "balanced", "deep", "coding", "long_context", "enterprise_safe"],
+        "max_concurrent": 30,
+        "rate_limit_rpm": 1000,
+        "context_window_k": 200,
+        "is_subscription": True,
+        "is_topup": False,
+        "target_margin_pct": 58.3,  # Accurate: Claude Sonnet 4 + GPT-5 at 20% are expensive
     },
     "topup_standard": {
-        "name": "Top-up (2,000 pts)",
-        "price_usd": Decimal("5.00"),
-        "price_inr": Decimal("415.00"),
+        "name": "Top-up (2,000 credits)",
+        "price_usd": Decimal("6.02"),
+        "price_inr": Decimal("499.00"),
         "energy_points": 2000,
         "modes": None,
         "max_concurrent": None,
@@ -300,7 +331,7 @@ class RegionalPricingEngine:
         )
 
     def is_upgrade(self, from_plan: str, to_plan: str) -> bool:
-        order = {"free": 0, "starter": 1, "pro": 2, "team": 3}
+        order = {"free": 0, "starter": 1, "pro": 2, "team": 3, "business": 4, "enterprise": 5}
         return order.get(_catalog_code(to_plan), 0) > order.get(_catalog_code(from_plan), 0)
 
     def mode_allowed(self, plan_code: str, mode: str) -> bool:

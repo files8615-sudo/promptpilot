@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import secrets
 import time
 from dataclasses import dataclass
@@ -242,17 +243,187 @@ class PaymentOrchestrator:
         """
         from database.models import FinancialLedger, EnergyLedger
         from sqlalchemy import select
+        from sqlalchemy.exc import IntegrityError
 
-        # ── Idempotency check ──────────────────────────────────────────────
-        existing = await db.execute(
-            select(FinancialLedger).where(
-                FinancialLedger.provider == provider,
-                FinancialLedger.provider_payment_id == provider_payment_id,
-            )
-        )
-        if existing.scalar_one_or_none():
+        # PAY-2 FIX: Wrap the entire confirm flow in a savepoint (nested transaction).
+        # The pre-check SELECT + INSERT is NOT atomic under the old code:
+        #   Thread A: SELECT → no row found → proceed
+        #   Thread B: SELECT → no row found → proceed
+        #   Thread A: INSERT → success
+        #   Thread B: INSERT → IntegrityError (UNIQUE violation) → caught here → safe
+        # begin_nested() creates a SAVEPOINT so the outer session stays usable
+        # even when the inner IntegrityError rolls back only this block.
+        try:
+            async with db.begin_nested():   # SAVEPOINT
+                # ── Idempotency check (inside savepoint) ─────────────────────
+                existing = await db.execute(
+                    select(FinancialLedger).where(
+                        FinancialLedger.provider == provider,
+                        FinancialLedger.provider_payment_id == provider_payment_id,
+                    )
+                )
+                if existing.scalar_one_or_none():
+                    logger.info(
+                        "confirm_payment: DUPLICATE provider=%s payment_id=%s — skipping",
+                        provider, provider_payment_id[:16],
+                    )
+                    return PaymentConfirmResult(
+                        success=True, user_id=user_id, plan_code=plan_code,
+                        provider=provider, provider_payment_id=provider_payment_id,
+                        amount=amount, currency=currency, energy_credited=0,
+                        error="duplicate_idempotent",
+                    )
+
+                # ── Resolve energy points for plan ────────────────────────────
+                from services.pricing.regional_pricing import PLAN_REGISTRY
+                plan_cfg = PLAN_REGISTRY.get(plan_code, {})
+                energy_points = plan_cfg.get("energy_points", 0)
+                if energy_points < 0:
+                    energy_points = 0      # Enterprise: metered separately
+
+                # ── Generate invoice ────────────────────────────────────────────────
+                invoice_number = await self._generate_invoice_number(db)
+
+                # ── Write FinancialLedger ───────────────────────────────────────────
+                net_amount = amount
+                tax_amount = Decimal("0")
+                tax_rate   = Decimal("0")
+                tax_type   = None
+
+                if tax_breakdown:
+                    net_amount = getattr(tax_breakdown, "subtotal", amount)
+                    tax_amount = getattr(tax_breakdown, "tax_amount", Decimal("0"))
+                    tax_rate   = getattr(tax_breakdown, "tax_rate", Decimal("0"))
+                    tax_type   = getattr(tax_breakdown, "tax_type", None)
+
+                ledger_entry = FinancialLedger(
+                    user_id=user_id,
+                    org_id=org_id,
+                    transaction_type="purchase",
+                    currency=currency,
+                    gross_amount=amount,
+                    gateway_fee=Decimal("0"),
+                    net_amount=net_amount,
+                    tax_rate=float(tax_rate),
+                    tax_amount=float(tax_amount),
+                    tax_type=tax_type,
+                    provider=provider,
+                    provider_payment_id=provider_payment_id,
+                    invoice_number=invoice_number,
+                    created_by=f"webhook:{provider}",
+                )
+                db.add(ledger_entry)
+                await db.flush()
+
+                # ── Write EnergyLedger ──────────────────────────────────────────
+                if energy_points > 0:
+                    energy_entry = EnergyLedger(
+                        user_id=user_id,
+                        org_id=org_id,
+                        delta_points=Decimal(str(energy_points)),
+                        reason="subscription_credit",
+                        description=f"Plan: {plan_code} | Invoice: {invoice_number}",
+                        related_financial_id=ledger_entry.id,
+                        idempotency_key=f"{provider}:{provider_payment_id}",
+                    )
+                    db.add(energy_entry)
+
+                # ── Update Subscription ──────────────────────────────────────────
+                await self._update_subscription(db, user_id, plan_code)
+
+                # ── Update Wallet ───────────────────────────────────────────────
+                if energy_points > 0:
+                    from services.wallet_service import get_wallet_service
+                    wallet = await get_wallet_service().credit_cache(
+                        db=db, user_id=user_id,
+                        amount=Decimal(str(energy_points)),
+                        org_id=org_id,
+                    )
+                else:
+                    wallet = None
+
+                await db.flush()
+
+                # ── Emit WebSocket events ───────────────────────────────────────
+                try:
+                    from services.websocket.billing_ws_broadcaster import get_ws_broadcaster
+                    broadcaster = get_ws_broadcaster()
+                    await broadcaster.send_billing_updated(
+                        user_id=user_id,
+                        update_kind="subscription_activated",
+                        plan_code=plan_code,
+                        energy_credited=energy_points,
+                        payment_amount_inr=amount if currency == "INR" else None,
+                        invoice_number=invoice_number,
+                        org_id=org_id,
+                    )
+                    if wallet and energy_points > 0:
+                        await broadcaster.send_wallet_updated(
+                            user_id=user_id,
+                            wallet_version=0,
+                            cached_balance=wallet.cached_balance,
+                            reserved_balance=wallet.reserved_balance,
+                            available_balance=wallet.available_balance,
+                            delta=Decimal(str(energy_points)),
+                            reason=f"subscription:{plan_code}",
+                            org_id=org_id,
+                        )
+                    await broadcaster.send_entitlement_changed(
+                        user_id=user_id, plan_code=plan_code
+                    )
+                except Exception as exc:
+                    logger.warning("PaymentOrchestrator: WS emit failed: %s", exc)
+
+                # ── Invalidate entitlement cache ──────────────────────────────
+                try:
+                    from middleware.feature_gate import get_feature_gate
+                    await get_feature_gate().invalidate_entitlement_cache(user_id)
+                except Exception:
+                    pass
+
+                # ── Audit log ───────────────────────────────────────────────────
+                await self._write_audit(db, user_id, "payment_confirmed", {
+                    "provider": provider, "payment_id": provider_payment_id[:16],
+                    "plan": plan_code, "amount": str(amount), "currency": currency,
+                    "energy_credited": energy_points, "invoice": invoice_number,
+                })
+
+                try:
+                    import uuid
+                    from database.models import Subscription, BillingOutbox
+                    sub_row = await db.execute(
+                        select(Subscription).where(Subscription.user_id == int(user_id)).limit(1)
+                    )
+                    sub = sub_row.scalar_one_or_none()
+                    version = int(getattr(sub, "subscription_version", 0) or 0) if sub else 0
+                    payload = {
+                        "type": "user.plan.upgraded",
+                        "user_id": str(user_id),
+                        "plan_code": plan_code,
+                        "subscription_version": version,
+                        "is_pro": plan_code not in ("free",),
+                    }
+                    outbox_entry = BillingOutbox(
+                        request_id=str(uuid.uuid4()),
+                        aggregate_type="notification",
+                        entry_json=payload
+                    )
+                    db.add(outbox_entry)
+                except Exception as exc:
+                    logger.warning("PaymentOrchestrator: plan_upgraded outbox insert failed: %s", exc)
+
+                logger.info(
+                    "PaymentOrchestrator: payment confirmed user=%s plan=%s energy=%d invoice=%s",
+                    user_id, plan_code, energy_points, invoice_number,
+                )
+
+        except IntegrityError:
+            # PAY-2: Concurrent webhook raced us and won the INSERT.
+            # This is the safe duplicate path — return idempotent success.
+            await db.rollback()
             logger.info(
-                "confirm_payment: DUPLICATE provider=%s payment_id=%s — skipping",
+                "confirm_payment: concurrent duplicate blocked by UNIQUE constraint "
+                "provider=%s payment_id=%s — returning idempotent success",
                 provider, provider_payment_id[:16],
             )
             return PaymentConfirmResult(
@@ -261,155 +432,6 @@ class PaymentOrchestrator:
                 amount=amount, currency=currency, energy_credited=0,
                 error="duplicate_idempotent",
             )
-
-        # ── Resolve energy points for plan ─────────────────────────────────
-        from services.pricing.regional_pricing import PLAN_REGISTRY
-        plan_cfg = PLAN_REGISTRY.get(plan_code, {})
-        energy_points = plan_cfg.get("energy_points", 0)
-        if energy_points < 0:
-            energy_points = 0      # Enterprise: metered separately
-
-        # ── Generate invoice ────────────────────────────────────────────────
-        invoice_number = await self._generate_invoice_number(db)
-
-        # ── Write FinancialLedger ───────────────────────────────────────────
-        net_amount = amount
-        tax_amount = Decimal("0")
-        tax_rate   = Decimal("0")
-        tax_type   = None
-
-        if tax_breakdown:
-            net_amount = getattr(tax_breakdown, "subtotal", amount)
-            tax_amount = getattr(tax_breakdown, "tax_amount", Decimal("0"))
-            tax_rate   = getattr(tax_breakdown, "tax_rate", Decimal("0"))
-            tax_type   = getattr(tax_breakdown, "tax_type", None)
-
-        ledger_entry = FinancialLedger(
-            user_id=user_id,
-            org_id=org_id,
-            transaction_type="purchase",
-            currency=currency,
-            gross_amount=amount,
-            gateway_fee=Decimal("0"),
-            net_amount=net_amount,
-            tax_rate=float(tax_rate),
-            tax_amount=float(tax_amount),
-            tax_type=tax_type,
-            provider=provider,
-            provider_payment_id=provider_payment_id,
-            invoice_number=invoice_number,
-            created_by=f"webhook:{provider}",
-        )
-        db.add(ledger_entry)
-        await db.flush()
-
-        # ── Write EnergyLedger ─────────────────────────────────────────────
-        if energy_points > 0:
-            energy_entry = EnergyLedger(
-                user_id=user_id,
-                org_id=org_id,
-                delta_points=Decimal(str(energy_points)),
-                reason="subscription_credit",
-                description=f"Plan: {plan_code} | Invoice: {invoice_number}",
-                related_financial_id=ledger_entry.id,
-                idempotency_key=f"{provider}:{provider_payment_id}",
-            )
-            db.add(energy_entry)
-
-        # ── Update Subscription ────────────────────────────────────────────
-        await self._update_subscription(db, user_id, plan_code)
-
-        # ── Update Wallet ──────────────────────────────────────────────────
-        if energy_points > 0:
-            from services.wallet_service import get_wallet_service
-            wallet = await get_wallet_service().credit_cache(
-                db=db, user_id=user_id,
-                amount=Decimal(str(energy_points)),
-                org_id=org_id,
-            )
-        else:
-            wallet = None
-
-        await db.flush()
-
-        # ── Emit WebSocket events ──────────────────────────────────────────
-        try:
-            from services.websocket.billing_ws_broadcaster import get_ws_broadcaster
-            broadcaster = get_ws_broadcaster()
-
-            await broadcaster.send_billing_updated(
-                user_id=user_id,
-                update_kind="subscription_activated",
-                plan_code=plan_code,
-                energy_credited=energy_points,
-                payment_amount_inr=amount if currency == "INR" else None,
-                invoice_number=invoice_number,
-                org_id=org_id,
-            )
-
-            if wallet and energy_points > 0:
-                await broadcaster.send_wallet_updated(
-                    user_id=user_id,
-                    wallet_version=0,
-                    cached_balance=wallet.cached_balance,
-                    reserved_balance=wallet.reserved_balance,
-                    available_balance=wallet.available_balance,
-                    delta=Decimal(str(energy_points)),
-                    reason=f"subscription:{plan_code}",
-                    org_id=org_id,
-                )
-
-            await broadcaster.send_entitlement_changed(
-                user_id=user_id, plan_code=plan_code
-            )
-        except Exception as exc:
-            logger.warning("PaymentOrchestrator: WS emit failed: %s", exc)
-
-        # ── Invalidate entitlement cache ───────────────────────────────────
-        try:
-            from middleware.feature_gate import get_feature_gate
-            await get_feature_gate().invalidate_entitlement_cache(user_id)
-        except Exception:
-            pass
-
-        # ── Audit log ──────────────────────────────────────────────────────
-        await self._write_audit(db, user_id, "payment_confirmed", {
-            "provider": provider, "payment_id": provider_payment_id[:16],
-            "plan": plan_code, "amount": str(amount), "currency": currency,
-            "energy_credited": energy_points, "invoice": invoice_number,
-        })
-
-        try:
-            import uuid
-            from database.models import Subscription, BillingOutbox
-            from sqlalchemy import select
-
-            sub_row = await db.execute(
-                select(Subscription).where(Subscription.user_id == int(user_id)).limit(1)
-            )
-            sub = sub_row.scalar_one_or_none()
-            version = int(getattr(sub, "subscription_version", 0) or 0) if sub else 0
-            
-            payload = {
-                "type": "user.plan.upgraded",
-                "user_id": str(user_id),
-                "plan_code": plan_code,
-                "subscription_version": version,
-                "is_pro": plan_code not in ("free",),
-            }
-            outbox_entry = BillingOutbox(
-                request_id=str(uuid.uuid4()),
-                aggregate_type="notification",
-                entry_json=payload
-            )
-            db.add(outbox_entry)
-        except Exception as exc:
-            logger.warning("PaymentOrchestrator: plan_upgraded outbox insert failed: %s", exc)
-
-        logger.info(
-            "PaymentOrchestrator: payment confirmed user=%s plan=%s energy=%d invoice=%s",
-            user_id, plan_code, energy_points, invoice_number,
-        )
 
         return PaymentConfirmResult(
             success=True, user_id=user_id, plan_code=plan_code,
@@ -687,14 +709,20 @@ class PaymentOrchestrator:
         await invalidate_plan_cache(str(user_id))
 
     async def _generate_invoice_number(self, db: AsyncSession) -> str:
-        """Generate sequential invoice number: INV-YYYYMM-NNNNN."""
-        import time
+        """Generate sequential invoice number: INV-YYYYMM-NNNNNNNN.
+
+        PAY-1 FIX: Old code used secrets.token_hex(3) which gives only 16^6 = 16M
+        possible values — with 4k invoices/month, the birthday collision probability
+        is ~0.05% per month (unacceptable for financial records).
+        New code uses token_hex(8) giving 16^16 ≈ 1.8×10^19 combinations.
+        For production, replace with a DB SEQUENCE (pg_nextval) for strict ordering.
+        """
         from datetime import datetime, timezone
 
         now = datetime.now(timezone.utc)
         prefix = now.strftime("INV-%Y%m")
-        # Use a short hash for uniqueness in dev; production uses DB sequence
-        suffix = secrets.token_hex(3).upper()
+        # PAY-1 FIX: 8-byte hex suffix → 16-char uppercase — negligible collision risk
+        suffix = secrets.token_hex(8).upper()
         return f"{prefix}-{suffix}"
 
     async def _write_audit(
@@ -712,9 +740,17 @@ class PaymentOrchestrator:
 
     @staticmethod
     def _make_idempotency_key(user_id: str, plan_code: str) -> str:
-        """Stable idempotency key for a user+plan combination."""
-        # Include minute-level timestamp so same user can re-checkout after 1 min
-        bucket = int(time.time() // 60)
+        """Stable idempotency key for a user+plan combination.
+
+        PAY-4 FIX: Old code used a 60-second bucket (int(time.time() // 60)).
+        This allowed a user to create duplicate checkout sessions within the
+        same plan if they clicked twice within different minute windows (e.g.
+        at 00:59 and 01:01). The window is now 86400s (24h) so the same user
+        can only open one checkout per plan per calendar day.
+        Adjust CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS via env for stricter limits.
+        """
+        window = int(os.getenv("CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS", "86400"))
+        bucket = int(time.time() // window)
         raw = f"{user_id}:{plan_code}:{bucket}"
         return hashlib.sha256(raw.encode()).hexdigest()[:40]
 

@@ -151,7 +151,7 @@ SECURITY_HEADERS = {
 # ── Path helpers ───────────────────────────────────────────────────────────
 
 def _is_public_path(path: str) -> bool:
-    return path in PUBLIC_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
+    return path in PUBLIC_PATHS or path in RATE_LIMITED_AUTH_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
 
 
 def _is_service_only_path(path: str) -> bool:
@@ -750,9 +750,23 @@ class ZeroTrustMiddleware(BaseHTTPMiddleware):
             elif auth_header.startswith("Bearer "):
                 token = auth_header[7:]
                 claims = await self._maybe_await(self._jwt_validator.decode(token))
+
+                # P2-2 FIX: Supabase does NOT include a jti claim in standard access tokens.
+                # Hard-rejecting missing jti caused a complete authentication outage.
+                # Synthesize a replay-safe JTI fingerprint from sub+iat+exp when absent —
+                # these three fields together uniquely identify a token issuance and provide
+                # equivalent replay protection for the JTI_TTL_SECONDS window.
                 jti = claims.get("jti")
                 if not jti:
-                    raise HTTPException(401, "JWT missing jti claim")
+                    sub = claims.get("sub", "")
+                    iat = claims.get("iat", 0)
+                    exp = claims.get("exp", 0)
+                    import hashlib as _hl
+                    jti = "syn-" + _hl.sha256(f"{sub}:{iat}:{exp}".encode()).hexdigest()[:32]
+                    logger.debug(
+                        "JWT missing jti — using synthetic replay token: sub=%s iat=%s exp=%s",
+                        sub, iat, exp,
+                    )
 
                 await self._replay_guard.check_and_mark(jti, claims.get("exp", 0))
 

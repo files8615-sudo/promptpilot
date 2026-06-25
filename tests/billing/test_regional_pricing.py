@@ -28,25 +28,25 @@ class TestIndiaPricing:
         assert result.currency == "INR"
         assert result.gateway == "razorpay"
         assert result.tax_type == "GST"
-        assert result.gross_amount == Decimal("249.00")
-        assert result.energy_points == 600
-        expected_net = (Decimal("249") / Decimal("1.18")).quantize(Decimal("0.01"))
+        assert result.gross_amount == Decimal("99.00")
+        assert result.energy_points == 500
+        expected_net = (Decimal("99") / Decimal("1.18")).quantize(Decimal("0.01"))
         assert result.net_amount == expected_net
 
     def test_pro_india_b2c(self, engine):
         result = engine.compute_pricing("pro", country_code="IN")
-        assert result.gross_amount == Decimal("830.00")
-        assert result.energy_points == 3000
+        assert result.gross_amount == Decimal("599.00")
+        assert result.energy_points == 1500
 
     def test_team_india_b2c(self, engine):
         result = engine.compute_pricing("team", country_code="IN")
-        assert result.gross_amount == Decimal("2075.00")
-        assert result.energy_points == 9000
+        assert result.gross_amount == Decimal("1999.00")
+        assert result.energy_points == 6000
 
     def test_legacy_pro_plus_aliases_to_team(self, engine):
         result = engine.compute_pricing("pro_plus", country_code="IN")
         assert result.plan_code == "team"
-        assert result.gross_amount == Decimal("2075.00")
+        assert result.gross_amount == Decimal("1999.00")
 
     def test_india_b2b_gstin(self, engine):
         result = engine.compute_pricing(
@@ -56,7 +56,7 @@ class TestIndiaPricing:
             billing_state="MH",
         )
         assert result.tax_type == "GST"
-        assert result.gross_amount > Decimal("830.00")
+        assert result.gross_amount > Decimal("599.00")
         assert result.tax_amount > Decimal("0")
 
     def test_india_b2b_igst_inter_state(self, engine):
@@ -73,7 +73,7 @@ class TestIndiaPricing:
         result = engine.compute_pricing("topup_standard", country_code="IN")
         assert result.energy_points == 2000
         assert result.is_topup is True
-        assert result.gross_amount == Decimal("415.00")
+        assert result.gross_amount == Decimal("499.00")
 
 
 class TestInternationalPricing:
@@ -83,20 +83,20 @@ class TestInternationalPricing:
         assert result.gateway == "stripe"
         assert result.tax_type == "EXEMPT"
         assert result.tax_amount == Decimal("0")
-        assert result.gross_amount == Decimal("3.00")
+        assert result.gross_amount == Decimal("1.19")
 
     def test_eu_germany_vat(self, engine):
         result = engine.compute_pricing("pro", country_code="DE")
         assert result.currency == "USD"
         assert result.tax_type == "VAT"
         assert result.tax_rate == Decimal("0.19")
-        assert result.gross_amount > Decimal("10.00")
+        assert result.gross_amount > Decimal("7.00")
 
     def test_eu_b2b_reverse_charge(self, engine):
         result = engine.compute_pricing("pro", country_code="DE", customer_gstin="DE123456789")
         assert result.tax_type == "VAT_RC"
         assert result.tax_amount == Decimal("0")
-        assert result.gross_amount == Decimal("10.00")
+        assert result.gross_amount == Decimal("7.22")
 
 
 class TestUpgradeProration:
@@ -107,10 +107,10 @@ class TestUpgradeProration:
             days_in_period=30,
             days_elapsed=10,
         )
-        expected_credit = (Decimal("249") / Decimal("30") * Decimal("20")).quantize(Decimal("0.01"))
+        expected_credit = (Decimal("99") / Decimal("30") * Decimal("20")).quantize(Decimal("0.01"))
         assert result.days_remaining == 20
         assert result.proration_credit_inr == expected_credit
-        assert result.charge_amount_inr == max(Decimal("0"), Decimal("830") - expected_credit)
+        assert result.charge_amount_inr == max(Decimal("0"), Decimal("599") - expected_credit)
 
     def test_full_period_upgrade(self, engine):
         result = engine.compute_upgrade_proration(
@@ -119,8 +119,8 @@ class TestUpgradeProration:
             days_in_period=30,
             days_elapsed=0,
         )
-        assert result.proration_credit_inr == Decimal("249.00")
-        assert result.charge_amount_inr == Decimal("581.00")
+        assert result.proration_credit_inr == Decimal("99.00")
+        assert result.charge_amount_inr == Decimal("500.00")
 
 
 class TestPlanConstraints:
@@ -142,8 +142,8 @@ class TestPlanConstraints:
     def test_mode_enforcement(self, engine):
         assert engine.mode_allowed("free", "fast") is True
         assert engine.mode_allowed("free", "balanced") is False
-        assert engine.mode_allowed("starter", "balanced") is True
-        assert engine.mode_allowed("starter", "deep") is False
+        assert engine.mode_allowed("starter", "fast") is True
+        assert engine.mode_allowed("starter", "balanced") is False
         assert engine.mode_allowed("pro", "long_context") is True
         assert engine.mode_allowed("pro", "deep") is False
         assert engine.mode_allowed("team", "deep") is True

@@ -176,23 +176,40 @@ class WalletService:
         Compare cached_balance against SUM(energy_ledger.delta_points).
         If drift > 0 and auto_correct=True, overwrites cached_balance with
         the authoritative computed value and logs the discrepancy.
+
+        LEDGER-4 FIX: Also recalculates reserved_balance from active
+        EnergyReservation rows so available_balance cannot go negative
+        after reconcile() runs concurrently with active in-flight reservations.
         """
-        from database.models import Wallet
+        from database.models import Wallet, EnergyReservation
         from services.energy_ledger import get_energy_ledger
         from datetime import datetime, timezone
+        from sqlalchemy import func
 
         computed = await get_energy_ledger().get_authoritative_balance(db, user_id)
         wallet = await self.get_or_create(db, user_id)
         cached = wallet.cached_balance
         delta = computed - cached
 
+        # LEDGER-4 FIX: Compute authoritative reserved_balance from live active reservations
+        res_result = await db.execute(
+            select(func.coalesce(func.sum(EnergyReservation.estimated_points), 0))
+            .where(
+                EnergyReservation.user_id == user_id,
+                EnergyReservation.status.in_(["active", "finalizing"]),
+            )
+        )
+        authoritative_reserved = Decimal(str(res_result.scalar_one()))
+
         corrected = False
-        if auto_correct and abs(delta) > Decimal("0.000001"):
+        if auto_correct and (abs(delta) > Decimal("0.000001")
+                             or authoritative_reserved != wallet.reserved_balance):
             await db.execute(
                 update(Wallet)
                 .where(Wallet.user_id == user_id)
                 .values(
                     cached_balance=computed,
+                    reserved_balance=authoritative_reserved,  # LEDGER-4: authoritative
                     reconciliation_delta=delta,
                     last_reconciled_at=datetime.now(timezone.utc),
                     version=Wallet.version + 1,
@@ -201,8 +218,11 @@ class WalletService:
             await db.flush()
             corrected = True
             logger.warning(
-                "Wallet reconciliation: user=%s drift=%s (computed=%s cached=%s) — auto-corrected",
+                "Wallet reconciliation: user=%s drift=%s (computed=%s cached=%s) "
+                "reserved_drift=%s (authoritative=%s cached=%s) — auto-corrected",
                 user_id, delta, computed, cached,
+                authoritative_reserved - wallet.reserved_balance,
+                authoritative_reserved, wallet.reserved_balance,
             )
         else:
             await db.execute(

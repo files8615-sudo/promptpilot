@@ -24,6 +24,47 @@ on:
         default: ""
 
 jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+      
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      
+      - name: Run Bandit
+        run: |
+          pip install bandit[toml]
+          bandit -r . -f json -o bandit-report.json || true
+          bandit -r . -ll
+      
+      - name: Run Semgrep
+        uses: returntocorp/semgrep-action@v1
+        with:
+          config: >-
+            p/security-audit
+            p/python
+            p/owasp-top-ten
+      
+      - name: Upload security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports
+          path: |
+            bandit-report.json
+            semgrep-*.json
+
   backend:
     runs-on: ubuntu-latest
     steps:
@@ -54,9 +95,15 @@ jobs:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
         run: |
+          # Remove stale tests/auth/ directory if it was checked out from git history
+          # (renamed to tests/test_auth/ to avoid collision with top-level auth.py module)
+          rm -rf tests/auth || true
+
           # Only run core tests that we verified pass locally
           # NOTE: tests/auth renamed to tests/test_auth to avoid collision with top-level auth.py
+          # --ignore=tests/auth guards against stale git-tracked files from before the rename
           pytest \
+            --ignore=tests/auth \
             tests/test_auth \
             tests/billing \
             tests/routing \
@@ -88,6 +135,46 @@ jobs:
           VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: npm run build
+
+  e2e-real-stack:
+    name: E2E with Real Stack (Postgres + Redis)
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: test_e2e
+          POSTGRES_USER: test_user
+          POSTGRES_PASSWORD: test_pass
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd="pg_isready -U test_user -d test_e2e"
+          --health-interval=10s --health-timeout=5s --health-retries=5
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: --health-cmd="redis-cli ping" --health-interval=10s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-observability.txt pytest pytest-asyncio
+      - name: Run Alembic migrations
+        env:
+          DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_e2e
+        run: alembic upgrade head
+      - name: Run E2E tests
+        env:
+          DATABASE_URL: postgresql://test_user:test_pass@localhost:5432/test_e2e
+          REDIS_URL: redis://localhost:6379/0
+          SECRET_KEY: test-secret-key-for-ci-min-32-characters
+          ENABLE_SEMANTIC_CACHE: "true"
+          SEM_CACHE_HMAC_SECRET: "test-hmac-secret-32-byte-hex-string-here"
+        run: |
+          pytest tests/e2e/ -v --tb=short
 
   e2e-integration:
     name: E2E Integration (mock backend + Playwright)

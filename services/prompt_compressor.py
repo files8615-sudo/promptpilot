@@ -398,18 +398,30 @@ class PromptCompressor:
         return text + "\n".join(footer_lines), missing
 
 
-# ── Singleton ──────────────────────────────────────────────────
-_compressor: Optional[PromptCompressor] = None
+
+# ── Parameter-keyed factory (ROUTE-6 FIX) ─────────────────────────────────
+# Bug: The old singleton ignored max_bullets/dedup_threshold after the FIRST
+# caller initialised it. Free-tier callers got enterprise-level compression
+# (or vice versa) depending on which request arrived first.
+# Fix: key the cache by (max_bullets, dedup_threshold) so each parameter
+# combination gets its own instance, without re-creating on every call.
+_compressors: dict = {}
 
 
 def get_compressor(
     max_bullets: int = 5,
     dedup_threshold: float = 0.80,
 ) -> PromptCompressor:
-    global _compressor
-    if _compressor is None:
-        _compressor = PromptCompressor(
+    """Return a PromptCompressor instance for the given parameters.
+
+    Each unique (max_bullets, dedup_threshold) combination returns a stable,
+    reused instance. Concurrent async tasks are safe because the asyncio event
+    loop is single-threaded and dict assignment is atomic in CPython.
+    """
+    key = (max_bullets, dedup_threshold)
+    if key not in _compressors:
+        _compressors[key] = PromptCompressor(
             max_bullets_per_section=max_bullets,
             dedup_threshold=dedup_threshold,
         )
-    return _compressor
+    return _compressors[key]

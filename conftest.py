@@ -3,6 +3,15 @@ import pytest
 
 
 # ---------------------------------------------------------------------------
+# Ignore tests/auth/ — renamed to tests/test_auth/ to avoid import collision
+# with the top-level auth.py module.  The old directory may still exist in git
+# history or on stale checkouts; explicitly excluding it prevents collection
+# errors under --import-mode=prepend.
+# ---------------------------------------------------------------------------
+collect_ignore_glob = ["tests/auth/*"]
+
+
+# ---------------------------------------------------------------------------
 # Auto-skip marks that require a live deployed server
 # ---------------------------------------------------------------------------
 # Tests decorated with @pytest.mark.load / @pytest.mark.chaos /
@@ -13,27 +22,43 @@ import pytest
 # explicitly selects those marks via `pytest -m load`.
 # ---------------------------------------------------------------------------
 _LIVE_SERVER_MARKS = {"load", "chaos", "security"}
+_INTEGRATION_MARKS = {"integration"}
 
 def pytest_collection_modifyitems(config, items):
-    """Auto-skip tests that require a live deployed server."""
-    # Only skip when the user has NOT explicitly selected those marks
+    """Auto-skip tests that require a live deployed server or integration infra."""
     expression = getattr(config.option, "markexpr", "") or ""
+    
+    # Handle Live Server Tests
     user_selected_live = any(m in expression for m in _LIVE_SERVER_MARKS)
     load_tests_enabled = os.getenv("LOAD_TESTS", "").lower() in ("1", "true", "yes")
 
-    if user_selected_live or load_tests_enabled:
-        return  # Respect the user's explicit choice
-
-    skip_marker = pytest.mark.skip(
-        reason=(
-            "Live-server test (requires a deployed environment). "
-            "Set LOAD_TESTS=1 or run with -m load / -m chaos to enable."
+    if not (user_selected_live or load_tests_enabled):
+        skip_live = pytest.mark.skip(
+            reason=(
+                "Live-server test (requires a deployed environment). "
+                "Set LOAD_TESTS=1 or run with -m load / -m chaos to enable."
+            )
         )
-    )
-    for item in items:
-        item_marks = {m.name for m in item.iter_markers()}
-        if item_marks & _LIVE_SERVER_MARKS:
-            item.add_marker(skip_marker)
+        for item in items:
+            item_marks = {m.name for m in item.iter_markers()}
+            if item_marks & _LIVE_SERVER_MARKS:
+                item.add_marker(skip_live)
+
+    # Handle Integration Tests
+    user_selected_integration = any(m in expression for m in _INTEGRATION_MARKS)
+    integration_tests_enabled = os.getenv("RUN_INTEGRATION_TESTS", "").lower() in ("1", "true", "yes")
+
+    if not (user_selected_integration or integration_tests_enabled):
+        skip_integration = pytest.mark.skip(
+            reason=(
+                "Integration test (requires real Postgres + Redis). "
+                "Set RUN_INTEGRATION_TESTS=1 or run with -m integration to enable."
+            )
+        )
+        for item in items:
+            item_marks = {m.name for m in item.iter_markers()}
+            if item_marks & _INTEGRATION_MARKS:
+                item.add_marker(skip_integration)
 
 import httpx
 

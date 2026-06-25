@@ -41,12 +41,12 @@ STRIPE_TAX_ENABLED          = os.getenv("STRIPE_TAX_ENABLED", "true").lower() ==
 
 # Stripe plan IDs mapped from our plan codes
 STRIPE_PLAN_MAP: dict[str, str] = {
-    "starter":  os.getenv("STRIPE_PLAN_ID_STARTER", "price_starter"),
-    "pro":      os.getenv("STRIPE_PLAN_ID_PRO", "price_pro"),
-    "team":     os.getenv("STRIPE_PLAN_ID_TEAM", "price_team"),
-    "pro_plus": os.getenv("STRIPE_PLAN_ID_TEAM", os.getenv("STRIPE_PLAN_ID_PRO_PLUS", "price_team")),
-    "business": os.getenv("STRIPE_PLAN_ID_TEAM", "price_team"),
-    "enterprise": os.getenv("STRIPE_PLAN_ID_TEAM", "price_team"),
+    "starter":    os.getenv("STRIPE_PLAN_ID_STARTER",    "price_starter"),
+    "pro":        os.getenv("STRIPE_PLAN_ID_PRO",        "price_pro"),
+    "team":       os.getenv("STRIPE_PLAN_ID_TEAM",       "price_team"),
+    "pro_plus":   os.getenv("STRIPE_PLAN_ID_TEAM",       os.getenv("STRIPE_PLAN_ID_PRO_PLUS", "price_team")),
+    "business":   os.getenv("STRIPE_PLAN_ID_BUSINESS",   "price_business"),
+    "enterprise": os.getenv("STRIPE_PLAN_ID_ENTERPRISE", "price_enterprise"),
 }
 
 

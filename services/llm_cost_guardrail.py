@@ -25,14 +25,28 @@ logger = logging.getLogger(__name__)
 # ── Thresholds ─────────────────────────────────────────────────
 
 # Per-user daily cost budget (USD)
-USER_DAILY_BUDGET_FREE     = float(os.getenv("COST_USER_DAILY_FREE",     "0.10"))
-USER_DAILY_BUDGET_STARTER  = float(os.getenv("COST_USER_DAILY_STARTER",  "0.10"))
-USER_DAILY_BUDGET_PRO      = float(os.getenv("COST_USER_DAILY_PRO",      "2.00"))
-USER_DAILY_BUDGET_TEAM     = float(os.getenv("COST_USER_DAILY_TEAM",     "8.00"))
-USER_DAILY_BUDGET_BUSINESS = float(os.getenv("COST_USER_DAILY_BUSINESS", "10.00"))
+USER_DAILY_BUDGET_FREE       = float(os.getenv("COST_USER_DAILY_FREE",       "0.001"))
+USER_DAILY_BUDGET_STARTER    = float(os.getenv("COST_USER_DAILY_STARTER",    "0.10"))
+USER_DAILY_BUDGET_PRO        = float(os.getenv("COST_USER_DAILY_PRO",        "1.00"))
+USER_DAILY_BUDGET_TEAM       = float(os.getenv("COST_USER_DAILY_TEAM",       "4.00"))
+USER_DAILY_BUDGET_BUSINESS   = float(os.getenv("COST_USER_DAILY_BUSINESS",   "8.00"))
+USER_DAILY_BUDGET_ENTERPRISE = float(os.getenv("COST_USER_DAILY_ENTERPRISE", "20.00"))
 
-# Per-request cost hard limit (USD)
-PER_REQUEST_MAX_COST = float(os.getenv("COST_PER_REQUEST_MAX", "0.10"))
+# Per-request cost hard limit (USD) — keyed by plan for accuracy
+# AUDIT: Using one global ceiling causes cheap plans to allow expensive calls.
+# These map directly to CostCeilings.per_request_usd in plan_config.py.
+_PER_REQUEST_CEILING: dict[str, float] = {
+    "free":       float(os.getenv("COST_PER_REQUEST_FREE",       "0.001")),
+    "starter":    float(os.getenv("COST_PER_REQUEST_STARTER",    "0.005")),
+    "pro":        float(os.getenv("COST_PER_REQUEST_PRO",        "0.050")),
+    "team":       float(os.getenv("COST_PER_REQUEST_TEAM",       "0.100")),
+    "business":   float(os.getenv("COST_PER_REQUEST_BUSINESS",   "0.200")),
+    "enterprise": float(os.getenv("COST_PER_REQUEST_ENTERPRISE", "0.500")),
+    "default":    float(os.getenv("COST_PER_REQUEST_MAX",        "0.001")),
+}
+
+# Kept for backward-compat with any code importing this directly
+PER_REQUEST_MAX_COST = _PER_REQUEST_CEILING["default"]
 
 # Global daily budget (USD) -- circuit-break the entire LLM path if hit
 GLOBAL_DAILY_BUDGET = float(os.getenv("COST_GLOBAL_DAILY", "500.00"))
@@ -41,13 +55,14 @@ GLOBAL_DAILY_BUDGET = float(os.getenv("COST_GLOBAL_DAILY", "500.00"))
 DOWNGRADE_AT_PCT = float(os.getenv("COST_DOWNGRADE_PCT", "0.80"))  # 80%
 
 _PLAN_BUDGETS = {
-    "free":     USER_DAILY_BUDGET_FREE,
-    "starter":  USER_DAILY_BUDGET_STARTER,
-    "pro":      USER_DAILY_BUDGET_PRO,
-    "team":     USER_DAILY_BUDGET_TEAM,
-    "pro_plus": USER_DAILY_BUDGET_TEAM,
-    "business": USER_DAILY_BUDGET_BUSINESS,
-    "default":  USER_DAILY_BUDGET_FREE,
+    "free":       USER_DAILY_BUDGET_FREE,
+    "starter":    USER_DAILY_BUDGET_STARTER,
+    "pro":        USER_DAILY_BUDGET_PRO,
+    "team":       USER_DAILY_BUDGET_TEAM,
+    "pro_plus":   USER_DAILY_BUDGET_TEAM,
+    "business":   USER_DAILY_BUDGET_BUSINESS,
+    "enterprise": USER_DAILY_BUDGET_ENTERPRISE,
+    "default":    USER_DAILY_BUDGET_FREE,
 }
 
 # Micro-USD conversion constant
@@ -114,13 +129,16 @@ class LLMCostGuardrail:
         """
         Pre-call check. Returns action describing how to proceed.
         Never blocks unconditionally -- always gives a degraded path.
+        Per-request ceiling is plan-specific (not global) to correctly
+        enforce cheap plans without penalising enterprise callers.
         """
-        if estimated_cost_usd > PER_REQUEST_MAX_COST:
+        per_req_ceiling = _PER_REQUEST_CEILING.get(plan, _PER_REQUEST_CEILING["default"])
+        if estimated_cost_usd > per_req_ceiling:
             return GuardrailAction(
                 allow=True,
                 downgrade_to_tier="cheap",
                 reduce_max_tokens=300,
-                reason="per_request_cost_exceeded",
+                reason=f"per_request_cost_exceeded ({estimated_cost_usd:.4f} > {per_req_ceiling:.4f})",
             )
 
         daily_budget = _PLAN_BUDGETS.get(plan, _PLAN_BUDGETS["default"])

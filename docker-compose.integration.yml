@@ -1,0 +1,57 @@
+# docker-compose.integration.yml
+# Ephemeral integration-test infrastructure.
+# No persistent volumes — every `docker compose up` starts fresh.
+#
+# Usage:
+#   docker compose -f docker-compose.integration.yml up -d
+#   pytest tests/billing/ tests/integration/ -m integration -v
+#   docker compose -f docker-compose.integration.yml down
+
+services:
+
+  # Primary test database
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+      POSTGRES_DB: testdb
+    ports:
+      - "15432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testuser -d testdb"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    # tmpfs for maximum speed in tests; data is discarded when container stops
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  # Secondary database used exclusively by backup/restore tests
+  postgres-restore:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+      POSTGRES_DB: restoredb
+    ports:
+      - "15433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testuser -d restoredb"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  # Real Redis for replay-cache and queue tests
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+    ports:
+      - "16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 12

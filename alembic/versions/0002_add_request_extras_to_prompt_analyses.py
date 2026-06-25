@@ -19,10 +19,11 @@ depends_on = None
 def upgrade() -> None:
     bind = op.get_bind()
     inspector = inspect(bind)
-    pa_cols = {col["name"] for col in inspector.get_columns("prompt_analyses")}
+    if inspector.has_table("prompt_analyses"):
+        pa_cols = {col["name"] for col in inspector.get_columns("prompt_analyses")}
 
-    if "request_extras" not in pa_cols:
-        op.add_column("prompt_analyses", sa.Column("request_extras", sa.JSON(), nullable=True))
+        if "request_extras" not in pa_cols:
+            op.add_column("prompt_analyses", sa.Column("request_extras", sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
