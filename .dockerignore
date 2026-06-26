@@ -18,8 +18,11 @@ htmlcov/
 # ── Virtual environments ──────────────────────────────────
 venv/
 .venv/
+.venv-1/
+.venv-2/
 env/
 ENV/
+.virtualenv/
 
 # ── Environment / secrets ─────────────────────────────────
 .env
@@ -38,6 +41,11 @@ api.log
 frontend/node_modules/
 frontend/.env
 frontend/.env.local
+node_modules/
+extension/node_modules/
+extension-vscode/node_modules/
+extension-vscode/.vscode-test/
+extension-vscode/out/
 
 # ── Git ───────────────────────────────────────────────────
 .git/
@@ -49,6 +57,37 @@ frontend/.env.local
 .idea/
 .DS_Store
 Thumbs.db
+
+# ── Test / QA artifacts ───────────────────────────────────
+tests/
+loadtest/
+qa_suite/
+scratch/
+*.log
+*.sarif
+bandit-report.json
+VERIFICATION_RESULTS.json
+
+# ── Large data / reports ──────────────────────────────────
+PRODUCTION_READINESS_AUDIT_COMPLETE.md
+FINAL_DEPLOYMENT_VERIFICATION.md
+TEST_EXECUTION_SUMMARY.md
+reports/
+monitoring/
+
+# ── Kiro spec files ───────────────────────────────────────
+.kiro/
+
+# ── Terraform / infra ─────────────────────────────────────
+infra/
+*.tfplan
+*.tfstate
+*.tfstate.backup
+
+# ── Frontend build artifacts (only built separately) ──────
+frontend/dist/
+frontend/.cache/
+frontend/vite.config.js.timestamp*
 
 # ── Docs (not needed in image) ───────────────────────────
 *.md

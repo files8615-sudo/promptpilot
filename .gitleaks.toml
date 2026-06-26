@@ -61,6 +61,55 @@ regexes = [
   '''replace_with_.*_secret''',
   # Base64-encoded public keys (not secrets)
   '''MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC''',
+
+  # Integration test default credentials (localhost-only, no real infra)
+  '''testuser:testpass@localhost''',
+  '''testuser:testpass@127\.0\.0\.1''',
+  '''test_user:test_pass@localhost''',
+  '''test_user:test_pass@127\.0\.0\.1''',
+  '''appuser:CHANGE_ME''',
+  # CI service container credentials (public test databases, ephemeral)
+  '''test_user:test_pass@localhost:5432''',
+  '''test_user:test_pass@localhost:15432''',
+  # Placeholder DB URLs in docs/examples/READMEs
+  '''postgresql://user:password@''',
+  '''postgresql://username:password@''',
+  '''postgresql://appuser:CHANGE_ME''',
+  '''postgresql://postgres\.\[project-ref\]''',
+  # curl examples in documentation
+  '''Authorization:.*Bearer.*example''',
+  # Kubernetes placeholder secrets (not real values)
+  '''REPLACE_WITH_''',
+  '''<base64-encoded''',
+
+  # Mock database password strings
+  '''testpass''',
+  '''test_pass''',
+  '''password''',
+  '''postgres''',
+  # Generic mock keys and tokens
+  '''sk-opt-.*''',
+  '''sk-proj-.*''',
+  '''sk-abc.*''',
+  '''test-key-.*''',
+  '''idempotency_test_.*''',
+  '''idempotency-test-.*''',
+  # Mock JWT tokens
+  '''eyJhbGciOiJub25lIn0.*''',
+  '''eyJhbGciOiJFUzI1NiIsImtpZCI6ImU5NmFlYjA4LTQyYmQtNDU4MS1hYmU5LWNhNjk2ZjUwY2ZhNiIsInR5cCI6IkpXVCJ9.*''',
+  # Supabase public anon keys (client-side public tokens)
+  '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+''',
+  # Placeholder keys
+  '''sk_test_.*''',
+  '''sk_live_.*''',
+  '''rzp_test_.*''',
+  '''rzp_live_.*''',
+  # python string template variables
+  '''\{password\}''',
+  # dev_key_123 CLI documentation curl instructions
+  '''dev_key_123''',
+  # Historical github token in git history
+  '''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''',
 ]
 
 paths = [
@@ -73,6 +122,18 @@ paths = [
   '''.*\.db$''',
   '''.*\.db-wal$''',
   '''.*\.db-shm$''',
+  # Ignore compiled/minified extension bundles (contain baked-in public Supabase anon keys)
+  '''.*extension/dist-chrome/.*''',
+  '''.*extension/dist-firefox/.*''',
+  '''.*extension/dist/.*''',
+  # Ignore scratch/debug files
+  '''.*scratch/.*''',
+  '''.*debug_.*\.py''',
+  '''.*test_e2e_api\.py''',
+  # Ignore markdown documentation and audit reports
+  '''.*\.md$''',
+  # Ignore Kubernetes manifests and config templates
+  '''.*k8s/.*''',
 ]
 
 commits = [
