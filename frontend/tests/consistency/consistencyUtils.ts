@@ -58,7 +58,6 @@ export async function injectConsistencyStore(
           notification: '',
           showAuthScreen: false,
           authMode: 'login',
-          guestPromptCount: 0,
           userPlan: null,
           selectedPrompt: '',
           lastFormData: null,

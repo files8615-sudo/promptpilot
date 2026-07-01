@@ -1,118 +1,119 @@
-# ────────────────────────────────────────────────────────────────
-# HPA — API Autoscaler (CPU + Memory + Custom RPS)
-# ────────────────────────────────────────────────────────────────
+﻿# k8s/hpa.yaml
+# =============
+# Horizontal Pod Autoscaler for the API and worker deployments.
+#
+# Scaling triggers:
+#   1. CPU utilization > 70%  (handles HTTP request load)
+#   2. Redis queue depth > 10  (handles async job backlog)
+#
+# Prerequisites:
+#   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+#   # For Redis queue metric, install KEDA: https://keda.sh/docs/deploy/
+#
+# Apply with:
+#   kubectl apply -f k8s/hpa.yaml
+
+---
+# ── API Pod Autoscaler ────────────────────────────────────────────────────────
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: prompt-api-hpa
-  namespace: universal-ai
+  name: api-hpa
+  namespace: default
+  labels:
+    app: prompt-intelligence
+    component: api
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: prompt-api
-  minReplicas: 4
-  maxReplicas: 30
-  behavior:
-    scaleUp:
-      stabilizationWindowSeconds: 30
-      policies:
-        - type: Pods
-          value: 4
-          periodSeconds: 15
-      selectPolicy: Max
-    scaleDown:
-      stabilizationWindowSeconds: 300
-      policies:
-        - type: Pods
-          value: 2
-          periodSeconds: 60
+    name: api
+  minReplicas: 2
+  maxReplicas: 20
   metrics:
     - type: Resource
       resource:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 60
+          averageUtilization: 70     # Scale out when avg CPU > 70%
     - type: Resource
       resource:
         name: memory
         target:
           type: Utilization
-          averageUtilization: 70
-    - type: Pods
-      pods:
-        metric:
-          name: http_requests_per_second
-        target:
-          type: AverageValue
-          averageValue: "250"
+          averageUtilization: 80     # Scale out when avg memory > 80%
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60   # Wait 60s before scaling up again
+      policies:
+        - type: Pods
+          value: 2                     # Add at most 2 pods per cycle
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300  # Wait 5min before scaling down (avoids flapping)
+      policies:
+        - type: Pods
+          value: 1                     # Remove at most 1 pod per cycle
+          periodSeconds: 120
+
 ---
-# ────────────────────────────────────────────────────────────────
-# KEDA ScaledObject — Worker: Fast Queue
-# ────────────────────────────────────────────────────────────────
+# ── Fast Worker Autoscaler (KEDA — queue depth driven) ───────────────────────
+# Requires KEDA operator: https://keda.sh/docs/deploy/
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
-  name: prompt-worker-fast-scaler
-  namespace: universal-ai
+  name: worker-fast-scaledobject
+  namespace: default
+  labels:
+    app: prompt-intelligence
+    component: worker-fast
 spec:
   scaleTargetRef:
-    name: prompt-worker-fast
-  minReplicaCount: 2
-  maxReplicaCount: 15
-  pollingInterval: 10
-  cooldownPeriod: 120
-  triggers:
-    - type: redis
-      metadata:
-        address: QUEUE_HOST:6379
-        listName: q_fast_stream
-        listLength: "5"        # Scale up when > 5 queued jobs
-        activationListLength: "1"
----
-# ────────────────────────────────────────────────────────────────
-# KEDA ScaledObject — Worker: Heavy Queue
-# ────────────────────────────────────────────────────────────────
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata:
-  name: prompt-worker-heavy-scaler
-  namespace: universal-ai
-spec:
-  scaleTargetRef:
-    name: prompt-worker-heavy
+    name: worker-fast
   minReplicaCount: 1
   maxReplicaCount: 10
-  pollingInterval: 15
-  cooldownPeriod: 180
+  cooldownPeriod: 120           # seconds before scaling down after idle
+  pollingInterval: 15           # check queue depth every 15s
   triggers:
     - type: redis
       metadata:
-        address: QUEUE_HOST:6379
-        listName: q_heavy_analyze
-        listLength: "3"
-        activationListLength: "1"
+        address: redis-queue:6379
+        listName: arq:queue:fast
+        listLength: "10"        # 1 additional worker per 10 queued jobs
+        # passwordFromEnv: REDIS_PASSWORD  # uncomment if Redis has auth
+
 ---
-# ────────────────────────────────────────────────────────────────
-# KEDA ScaledObject — Worker: Optimization Queue
-# ────────────────────────────────────────────────────────────────
+# ── Heavy Worker Autoscaler ───────────────────────────────────────────────────
 apiVersion: keda.sh/v1alpha1
 kind: ScaledObject
 metadata:
-  name: prompt-worker-optimization-scaler
-  namespace: universal-ai
+  name: worker-heavy-scaledobject
+  namespace: default
 spec:
   scaleTargetRef:
-    name: prompt-worker-optimization
+    name: worker-heavy
   minReplicaCount: 1
-  maxReplicaCount: 8
-  pollingInterval: 30
+  maxReplicaCount: 5            # heavy workers are more expensive — cap lower
   cooldownPeriod: 300
+  pollingInterval: 30
   triggers:
     - type: redis
       metadata:
-        address: QUEUE_HOST:6379
-        listName: q_optimization
-        listLength: "5"
-        activationListLength: "1"
+        address: redis-queue:6379
+        listName: arq:queue:heavy
+        listLength: "5"         # 1 additional worker per 5 heavy jobs queued
+
+---
+# ── PodDisruptionBudget — ensure API stays available during rollout ───────────
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-pdb
+  namespace: default
+spec:
+  maxUnavailable: 1             # at most 1 API pod down at any time
+  selector:
+    matchLabels:
+      app: prompt-intelligence
+      component: api

@@ -39,7 +39,6 @@ test.describe('Value Visibility: Time-to-ROI', () => {
           notification: '',
           showAuthScreen: false,
           authMode: 'login',
-          guestPromptCount: 0,
           userPlan: null,
           selectedPrompt: '',
           lastFormData: null,

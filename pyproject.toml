@@ -1,0 +1,11 @@
+[tool.bandit]
+exclude_dirs = [
+    ".venv",
+    ".venv-1",
+    "tests",
+    "alembic",
+    "scratch",
+    "scripts",
+    "loadtest",
+    "qa_suite"
+]

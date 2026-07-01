@@ -1,4 +1,4 @@
-"""
+﻿"""
 middleware/idempotency.py  -- v2.0
 ----------------------------------
 Production-grade idempotency middleware for FastAPI.
@@ -43,7 +43,7 @@ _EXEMPT_PATHS = frozenset({
     "/auth/mfa/verify",
     "/auth/mfa/enroll",
     "/auth/mfa/confirm",
-    # OAuth PKCE flow — public auth endpoints, not subject to idempotency enforcement
+    # OAuth PKCE flow â€” public auth endpoints, not subject to idempotency enforcement
     "/auth/oauth/authorize",
     "/auth/oauth/callback",
     "/auth/oauth/token",
@@ -156,7 +156,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         if _is_exempt(path):
             return await call_next(request)
 
-        # ── Enforce Idempotency-Key presence ──────────────────────────────────
+        # â”€â”€ Enforce Idempotency-Key presence â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         if request.method == "POST" and _IDEMPOTENCY_REQUIRED:
             if not request.headers.get("Idempotency-Key"):
                 return JSONResponse(
@@ -184,7 +184,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         lock_key = f"{idempotency_key}:lock"
 
         redis = _get_redis()
-        # ── Bypass when Redis is unavailable or system is degraded ───────────
+        # â”€â”€ Bypass when Redis is unavailable or system is degraded â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         # Rather than fail-closed (503) or spam warnings, we process the request
         # normally.  The DegradationManager will restore Redis-backed enforcement
         # automatically once Redis recovers.
@@ -204,7 +204,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
         except Exception:
             pass
 
-        # ── Check for existing cached response ────────────────────────────────
+        # â”€â”€ Check for existing cached response â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         cached = await _redis_get(redis, idempotency_key)
         if cached:
             try:
@@ -225,7 +225,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             except Exception as parse_exc:
                 logger.warning("idempotency: failed to parse cached payload: %s", parse_exc)
 
-        # ── Acquire distributed lock ──────────────────────────────────────────
+        # â”€â”€ Acquire distributed lock â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         acquired = await _redis_setnx(redis, lock_key, "1", ex=_LOCK_TTL_SECONDS)
 
         if not acquired:
@@ -258,14 +258,14 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
                 idempotency_key[:16],
             )
 
-        # ── Attach body back to the request for downstream handlers ──────────
+        # â”€â”€ Attach body back to the request for downstream handlers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         # Override the receive callable so the body can be read again by route handlers
         async def _receive():
             return {"type": "http.request", "body": body, "more_body": False}
 
         request._receive = _receive  # type: ignore[attr-defined]
 
-        # ── Process the actual request ────────────────────────────────────────
+        # â”€â”€ Process the actual request â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         response: Response
         try:
             response = await call_next(request)
@@ -273,7 +273,7 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
             await _redis_delete(redis, lock_key)
             raise
 
-        # ── Persist response in Redis ─────────────────────────────────────────
+        # â”€â”€ Persist response in Redis â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         # Only cache successful 2xx responses to avoid caching transient errors
         if 200 <= response.status_code < 300:
             try:
@@ -310,3 +310,5 @@ class IdempotencyMiddleware(BaseHTTPMiddleware):
 
         await _redis_delete(redis, lock_key)
         return response
+
+

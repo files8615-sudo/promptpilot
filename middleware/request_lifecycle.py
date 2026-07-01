@@ -108,17 +108,7 @@ class RequestLifecycleMiddleware(BaseHTTPMiddleware):
                                     except (ValueError, TypeError):
                                         pass
 
-                # Guest provisioning: only for unauthenticated calls to
-                # endpoints that explicitly allow guest quota tracking.
-                if not user_id and path in ("/v1/optimize", "/analyze-prompt"):
-                    import re as _re
-                    raw_host = request.client.host if request.client else "unknown"
-                    # Sanitize: allow only valid IP/hostname characters; strip everything else.
-                    # This prevents username collisions via spoofed X-Forwarded-For or exotic
-                    # client addresses that could match real account names or inject control chars.
-                    sanitized_host = _re.sub(r"[^a-zA-Z0-9.\-:]", "_", raw_host)[:45]
-                    username = f"guest::ip::{sanitized_host}"
-                    user_id = await resolve_local_user_id_from_sub(db, username)
+
 
             if user_id:
                 plan_code = await resolve_user_plan(str(user_id))
@@ -342,3 +332,4 @@ class RequestLifecycleMiddleware(BaseHTTPMiddleware):
         except Exception:
             pass
         return response
+

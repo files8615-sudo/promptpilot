@@ -14,7 +14,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
-from services.auth_service import get_current_user_optional, get_current_user_required
+from services.auth_service import get_current_user_required
 from services.request_executor import get_request_executor
 from shared_state import PromptAnalysisRequest, SuggestPromptsRequest, enforce_rate_limit, get_tenant_key
 
@@ -50,12 +50,8 @@ async def analyze_prompt(
     request: PromptAnalysisRequest,
     http_request: Request,
     background_tasks: BackgroundTasks,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ):
-    if current_user is None:
-        client_host = http_request.client.host if http_request.client else "unknown"
-        current_user = f"guest:{client_host}"
-
     loadtest_bypass = _allow_loadtest_bypass(http_request)
 
     prompt_request = _build_prompt_request_from_analysis_request(request)
@@ -106,7 +102,7 @@ async def analyze_prompt(
 async def suggest_prompts(
     request: SuggestPromptsRequest,
     http_request: Request,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ):
     del current_user
 

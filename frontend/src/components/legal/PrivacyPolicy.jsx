@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 
 const Section = ({ title, children }) => (
   <section className="mb-10">
@@ -44,11 +44,11 @@ export default function PrivacyPolicy() {
     <div className="max-w-4xl mx-auto px-6 py-12 font-sans">
       <header className="mb-10">
         <p className="text-sm text-indigo-600 dark:text-indigo-400 font-medium uppercase tracking-wider mb-2">
-          Legal · Privacy
+          Legal Â· Privacy
         </p>
         <h1 className="text-4xl font-bold text-slate-900 dark:text-white">Privacy Policy</h1>
         <p className="mt-2 text-slate-500 dark:text-slate-400 text-sm">
-          Effective Date: {EFFECTIVE_DATE} · Version 1.0
+          Effective Date: {EFFECTIVE_DATE} Â· Version 1.0
         </p>
         <p className="mt-4 text-slate-600 dark:text-slate-300">
           Aegis OS (&ldquo;we&rdquo;, &ldquo;us&rdquo;, &ldquo;our&rdquo;) is committed to protecting your personal data. This
@@ -70,7 +70,7 @@ export default function PrivacyPolicy() {
         </p>
         <p>
           For DSAR requests, deletion, or portability exercises, email the DPO with the subject line
-          "DSAR Request – [Your Account Email]".
+          "DSAR Request â€“ [Your Account Email]".
         </p>
       </Section>
 
@@ -110,7 +110,7 @@ export default function PrivacyPolicy() {
           headers={['Data Type', 'Retention Period', 'Deletion Mechanism']}
           rows={[
             ['Prompt analyses (authenticated)', '12 months from creation', 'Automated TTL via gdpr_retention engine'],
-            ['Prompt analyses (guest/anonymous)', '30 days', 'Automated TTL'],
+            
             ['Audit logs', '7 years (legal obligation)', 'Scheduled deletion after 7y'],
             ['Usage / billing records', '7 years', 'Scheduled deletion after 7y'],
             ['Account data', 'Until deletion requested', 'Self-service via Privacy Settings or DSAR'],
@@ -142,26 +142,26 @@ export default function PrivacyPolicy() {
         </p>
         <ul className="list-disc pl-5 space-y-1">
           <li>
-            <strong>Standard Contractual Clauses (SCCs)</strong> — EU Commission Decision 2021/914 (Module 2
+            <strong>Standard Contractual Clauses (SCCs)</strong> â€” EU Commission Decision 2021/914 (Module 2
             Controller-to-Processor) for transfers to US-based providers.
           </li>
           <li>
-            <strong>EU-U.S. Data Privacy Framework (DPF)</strong> — where the receiving entity is DPF-certified.
+            <strong>EU-U.S. Data Privacy Framework (DPF)</strong> â€” where the receiving entity is DPF-certified.
           </li>
           <li>
-            <strong>UK IDTA</strong> — for UK-originating transfers where required.
+            <strong>UK IDTA</strong> â€” for UK-originating transfers where required.
           </li>
         </ul>
       </Section>
 
-      <Section title="7. Your Rights (GDPR Articles 15–22 / CCPA)">
+      <Section title="7. Your Rights (GDPR Articles 15â€“22 / CCPA)">
         <ul className="list-disc pl-5 space-y-2">
-          <li><strong>Access (Art. 15 / CCPA §1798.100):</strong> Request a copy of all data we hold — use <em>Settings → Privacy → Download Data</em>.</li>
+          <li><strong>Access (Art. 15 / CCPA Â§1798.100):</strong> Request a copy of all data we hold â€” use <em>Settings â†’ Privacy â†’ Download Data</em>.</li>
           <li><strong>Rectification (Art. 16):</strong> Correct inaccurate personal data by updating your account profile.</li>
-          <li><strong>Erasure (Art. 17 / CCPA §1798.105):</strong> Delete your account and all associated data — use <em>Settings → Privacy → Delete Account</em>.</li>
-          <li><strong>Portability (Art. 20):</strong> Export your data in JSON format via <em>Settings → Privacy → Download Data</em>.</li>
-          <li><strong>Withdraw Consent (Art. 7):</strong> Disable prompt caching at any time in <em>Settings → Privacy</em>.</li>
-          <li><strong>Objection (Art. 21):</strong> Object to processing based on legitimate interests — contact the DPO.</li>
+          <li><strong>Erasure (Art. 17 / CCPA Â§1798.105):</strong> Delete your account and all associated data â€” use <em>Settings â†’ Privacy â†’ Delete Account</em>.</li>
+          <li><strong>Portability (Art. 20):</strong> Export your data in JSON format via <em>Settings â†’ Privacy â†’ Download Data</em>.</li>
+          <li><strong>Withdraw Consent (Art. 7):</strong> Disable prompt caching at any time in <em>Settings â†’ Privacy</em>.</li>
+          <li><strong>Objection (Art. 21):</strong> Object to processing based on legitimate interests â€” contact the DPO.</li>
           <li><strong>Lodge a Complaint:</strong> You may complain to your local supervisory authority (e.g., the ICO in the UK, or your national DPA in the EU).</li>
         </ul>
         <p className="mt-3">
@@ -206,3 +206,4 @@ export default function PrivacyPolicy() {
     </div>
   );
 }
+

@@ -25,8 +25,19 @@ def _load_adapters() -> dict[str, LLMAdapter]:
     from services.llm.groq_adapter import GroqAdapter
     from services.llm.openai_adapter import OpenAIAdapter
 
+    adapter_classes = [GroqAdapter, OpenAIAdapter]
+
+    # LT-15: Ollama self-hosted adapter — only load if feature-flagged on
+    import os
+    if os.getenv("OLLAMA_ENABLED", "false").lower() in ("1", "true", "yes"):
+        try:
+            from services.llm.ollama_adapter import OllamaAdapter
+            adapter_classes.append(OllamaAdapter)
+        except ImportError as exc:
+            logger.warning("OllamaAdapter could not be imported (httpx required): %s", exc)
+
     instances: dict[str, LLMAdapter] = {}
-    for cls in [GroqAdapter, OpenAIAdapter]:
+    for cls in adapter_classes:
         try:
             adapter = cls()
             instances[adapter.name] = adapter

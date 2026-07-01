@@ -1,11 +1,11 @@
-import { motion } from 'framer-motion';
+﻿import { motion } from 'framer-motion';
 import { Sun, Moon, LogOut, Command, Sparkles } from 'lucide-react';
 
 const Header = ({
   currentView, darkMode, setDarkMode, user, handleLogout,
   pageTitle, isAuthenticated, onRequireLogin
 }) => {
-  const displayName = user?.username || user?.email?.split('@')[0] || 'Guest';
+  const displayName = user?.username || user?.email?.split('@')[0] || '';
   const initial = displayName.charAt(0).toUpperCase();
 
   return (
@@ -17,7 +17,7 @@ const Header = ({
     >
       <div className="flex items-center justify-between gap-4 px-5 h-[56px]">
 
-        {/* Left — breadcrumb */}
+        {/* Left â€” breadcrumb */}
         <div className="flex items-center gap-3 min-w-0">
           {/* Breadcrumb */}
           <div className="flex items-center gap-2">
@@ -33,10 +33,10 @@ const Header = ({
           </div>
         </div>
 
-        {/* Right — actions */}
+        {/* Right â€” actions */}
         <div className="flex items-center gap-2 flex-shrink-0">
 
-          {/* ⌘K hint */}
+          {/* âŒ˜K hint */}
           <div className={`hidden sm:flex items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 text-[11px] font-medium cursor-pointer transition-colors ${
             darkMode
               ? 'bg-white/[0.04] border border-white/[0.07] text-slate-500 hover:bg-white/[0.07]'

@@ -117,7 +117,7 @@ def test_prompt_analysis_rejects_unowned_organization(client, monkeypatch):
     other_owner = asyncio.run(_seed_user(username="org-owner", email="org-owner@example.com"))
     org = asyncio.run(_seed_org(owner_user_id=other_owner.id))
 
-    app.dependency_overrides[prompts_router.get_current_user_optional] = lambda: user.username
+    app.dependency_overrides[prompts_router.get_current_user_required] = lambda: user.username
 
     from middleware import tenant_rbac
     async def mock_get_tenant(*args, **kwargs): return user.id
@@ -143,10 +143,7 @@ def test_prompt_analysis_rejects_unowned_organization(client, monkeypatch):
         monkeypatch.setattr(BillingEnforcement, "pre_request_check", mock_pre_request_check)
 
         # ── Resolve user-id so RequestLifecycleMiddleware doesn't fall back to
-        #    guest provisioning.  The mock JWT sub "test-user-id" doesn't match
-        #    UUID/guest/dev-user formats, so resolve_local_user_id_from_sub
-        #    returns None → middleware creates guest::ip::testclient → plan="free"
-        #    → enforce_plan raises 402 before the org check runs.
+        #    enforce_plan raises 402 before the org check runs.
         #    We patch every module-level import of the function. ──────────────────
 
         async def _mock_resolve_uid(_db, _sub):
@@ -160,7 +157,6 @@ def test_prompt_analysis_rejects_unowned_organization(client, monkeypatch):
         monkeypatch.setattr(_tc, "resolve_local_user_id_from_sub", _mock_resolve_uid)
 
         # ── Suppress the free-plan 402 that request_lifecycle raises after
-        #    guest provisioning (no longer reachable with the mock above, but
         #    kept as belt-and-suspenders to prevent Redis timeouts in plan
         #    enforcement if any code path is missed). ───────────────────────────
 
@@ -176,7 +172,8 @@ def test_prompt_analysis_rejects_unowned_organization(client, monkeypatch):
             headers={"Authorization": "Bearer test-token", "Idempotency-Key": "test-456"},
         )
     finally:
-        app.dependency_overrides.pop(prompts_router.get_current_user_optional, None)
+        app.dependency_overrides.pop(prompts_router.get_current_user_required, None)
 
     assert response.status_code == 403, f"Expected 403, got {response.status_code}: {response.text}"
     assert response.json()["detail"] == "You do not belong to this organization."
+

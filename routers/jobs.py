@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from schemas.jobs import AnalyzeJobAccepted, AnalyzeJobRequest, AnalyzeJobStatus, utcnow_iso
-from services.auth_service import get_current_user_optional, get_current_user_required, resolve_local_user_id_from_sub
+from services.auth_service import get_current_user_required, get_current_user_required, resolve_local_user_id_from_sub
 from services.tenant_context import bind_db_tenant_context, get_requested_org_id, require_requested_org_id, resolve_tenant_context
 from services.autoscaling import AutoScaleConfig, recommend_worker_count
 from services.costing import compute_cost_usd
@@ -155,13 +155,8 @@ async def enqueue_analyze_job(
     request_data: AnalyzeJobRequest,
     http_request: Request,
     background_tasks: BackgroundTasks,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ):
-    if current_user is None:
-        # Use a guest identifier based on client IP if not authenticated
-        # This allows guest access parity as intended by the frontend.
-        client_host = http_request.client.host if http_request.client else "unknown"
-        current_user = f"guest:{client_host}"
 
     await ExecutionPolicyEngine.enforce_rate_limits(http_request, "analyze_v2", limit=60, window_seconds=60)
     
@@ -337,11 +332,8 @@ def _sse_event(payload: dict) -> str:
 async def stream_analyze_job_events(
     job_id: str,
     request: Request,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ) -> StreamingResponse:
-    if current_user is None:
-        client_host = request.client.host if request.client else "unknown"
-        current_user = f"guest:{client_host}"
     """Stream job events -- requires authentication and ownership."""
     requested_org_id = get_requested_org_id(request)
     initial_state = await _get_owned_job_state_or_raise(
@@ -472,11 +464,8 @@ async def stream_analyze_job_events(
 async def get_analyze_job_status(
     job_id: str,
     request: Request,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ) -> AnalyzeJobStatus:
-    if current_user is None:
-        client_host = request.client.host if request.client else "unknown"
-        current_user = f"guest:{client_host}"
     """Get job status - requires authentication and ownership."""
     state = await _get_owned_job_state_or_raise(job_id, current_user, requested_org_id=require_requested_org_id(request))
     if not state:
@@ -488,15 +477,14 @@ async def get_analyze_job_status(
 async def cancel_analyze_job(
     job_id: str,
     request: Request,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
 ) -> dict[str, str]:
-    if current_user is None:
-        client_host = request.client.host if request.client else "unknown"
-        current_user = f"guest:{client_host}"
     """Cancel job -- requires authentication."""
     state = await _get_owned_job_state_or_raise(job_id, current_user, requested_org_id=require_requested_org_id(request))
     if not state:
         raise HTTPException(status_code=404, detail="Job not found")
     await request_job_cancellation(job_id, int(state.get("org_id") or 0))
     return {"job_id": job_id, "status": "cancel_requested"}
+
+
 

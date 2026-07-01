@@ -10,7 +10,7 @@ from api import app
 async def test_stream_replays_catchup_after_subscribe_race(client, monkeypatch, queue_test_doubles):
     """Covers race where an event lands between initial replay and pubsub subscribe."""
     # Mock auth dependency
-    app.dependency_overrides[jobs_router.get_current_user_optional] = lambda: "sub-test-user"
+    app.dependency_overrides[jobs_router.get_current_user_required] = lambda: "sub-test-user"
     
     calls = []
 
@@ -58,4 +58,4 @@ async def test_stream_replays_catchup_after_subscribe_race(client, monkeypatch, 
     assert payload["status"] == "completed"
     
     # Cleanup
-    app.dependency_overrides.pop(jobs_router.get_current_user_optional, None)
+    app.dependency_overrides.pop(jobs_router.get_current_user_required, None)

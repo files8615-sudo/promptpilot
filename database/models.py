@@ -37,9 +37,18 @@ _ASYNCPG_CONNECT_ARGS = {"statement_cache_size": 0} if "pooler.supabase" in DATA
 # SUPABASE_MAX_CONNECTIONS should reflect the TOTAL available to this app
 # (i.e. plan limit minus headroom for admin/migrations).
 #
-# Workers default to WEB_CONCURRENCY or 4.
-import multiprocessing as _mp
-_worker_count  = int(os.getenv("WEB_CONCURRENCY", _mp.cpu_count() or 4))
+# Workers default to WEB_CONCURRENCY (always set this explicitly).
+# WARNING: multiprocessing.cpu_count() is NOT safe inside containers — it
+# returns the host CPU count, not the container's cgroup CPU limit.
+# This means the pool can be severely over/under-provisioned in Kubernetes.
+import logging as _log
+_worker_count = int(os.getenv("WEB_CONCURRENCY", "4"))
+if not os.getenv("WEB_CONCURRENCY") and os.getenv("ENV", "").lower() in ("production", "prod", "staging"):
+    _log.getLogger(__name__).warning(
+        "WEB_CONCURRENCY is not set — defaulting to 4 workers. "
+        "Set WEB_CONCURRENCY explicitly in your deployment manifest to avoid "
+        "incorrect connection pool sizing inside containers."
+    )
 _db_max_conns  = int(os.getenv("SUPABASE_MAX_CONNECTIONS", "110"))  # Pro plan default with 10 headroom
 _reserve       = max(5, _db_max_conns // 10)                         # keep 10% free for admin/migrations
 _usable        = max(10, _db_max_conns - _reserve)

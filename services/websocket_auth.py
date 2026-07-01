@@ -358,3 +358,71 @@ def enforce_websocket_limits(
 
     websocket.receive = safe_receive
 
+
+# ── IF-11: Per-IP WebSocket Connection Rate Limiter ──────────────────────────
+
+_WS_CONN_LIMIT         = int(os.getenv("WS_CONN_RATE_LIMIT",    "10"))   # max new connections
+_WS_CONN_WINDOW_SEC    = int(os.getenv("WS_CONN_RATE_WINDOW",   "60"))   # per minute
+
+_ws_rl_redis = None
+
+def _get_ws_rl_redis():
+    """Lazily return a synchronous Redis client for WS rate limiting."""
+    global _ws_rl_redis
+    if _ws_rl_redis is None:
+        try:
+            import redis as _r
+            url      = os.getenv("REDIS_CACHE_URL") or os.getenv("REDIS_URL", "redis://localhost:6379/0")
+            password = os.getenv("REDIS_PASSWORD") or None
+            c        = _r.from_url(url, password=password, socket_connect_timeout=1, socket_timeout=1)
+            c.ping()
+            _ws_rl_redis = c
+        except Exception as exc:
+            logger.warning("WS connection rate limiter: Redis unavailable (%s); limiting disabled.", exc)
+    return _ws_rl_redis
+
+
+def enforce_websocket_connection_rate(websocket: WebSocket) -> bool:
+    """
+    Per-IP connection rate limiter for WebSocket endpoints.
+
+    Call this BEFORE websocket.accept(). Returns True if allowed,
+    False if the connection should be rejected (close with 1008).
+
+    Fails open (returns True) if Redis is unavailable.
+
+    Configuration
+    -------------
+    WS_CONN_RATE_LIMIT  = 10  (max new connections per IP per window)
+    WS_CONN_RATE_WINDOW = 60  (window in seconds)
+    """
+    r = _get_ws_rl_redis()
+    if r is None:
+        return True  # fail-open
+
+    ip = (websocket.client.host if websocket.client else None) or "unknown"
+    key = f"ws_conn_rl:{ip}"
+
+    try:
+        now_ms       = int(time.time() * 1000)
+        window_ms    = _WS_CONN_WINDOW_SEC * 1000
+        window_start = now_ms - window_ms
+
+        pipe = r.pipeline()
+        pipe.zremrangebyscore(key, "-inf", window_start)
+        pipe.zadd(key, {str(now_ms): now_ms})
+        pipe.zcard(key)
+        pipe.expire(key, _WS_CONN_WINDOW_SEC + 5)
+        results = pipe.execute()
+        count: int = results[2]
+
+        if count > _WS_CONN_LIMIT:
+            logger.warning(
+                "ws_conn_rate_limited ip=%s count=%d limit=%d window=%ds",
+                ip, count, _WS_CONN_LIMIT, _WS_CONN_WINDOW_SEC,
+            )
+            return False
+    except Exception as exc:
+        logger.error("WS connection rate limiter: Redis error (%s); allowing.", exc)
+
+    return True

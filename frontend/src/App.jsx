@@ -1,4 +1,4 @@
-import { useEffect, useCallback, Suspense, lazy } from 'react';
+﻿import { useEffect, useCallback, Suspense, lazy } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import MainLayout from './components/MainLayout';
@@ -37,16 +37,16 @@ const TermsOfService = lazy(() => import('./components/legal/TermsOfService'));
 const CookiePolicy = lazy(() => import('./components/legal/CookiePolicy'));
 const PrivacySettings = lazy(() => import('./components/PrivacySettings'));
 
-// ── Suspense fallback ───────────────────────────────────
+// â”€â”€ Suspense fallback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const PageSpinner = () => (
   <div className="flex items-center justify-center py-20" data-testid="page-spinner">
     <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-indigo-600" />
   </div>
 );
 
-// ────────────────────────────────────────────────────────
-// AppContent — main wiring component (inside Router + Auth)
-// ────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// AppContent â€” main wiring component (inside Router + Auth)
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const AppContent = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -54,7 +54,7 @@ const AppContent = () => {
   const { user, logout, isAuthenticated, loading, getAuthHeaders } = useAuth();
   const analyzeJob = useAnalyzeJob();
 
-  // ── Zustand store selectors ───────────────────────────
+  // â”€â”€ Zustand store selectors â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const darkMode = useAppStore((s) => s.darkMode);
   const setNotification = useAppStore((s) => s.setNotification);
   const analysisResult = useAppStore((s) => s.analysisResult);
@@ -76,15 +76,13 @@ const AppContent = () => {
   const addHistoryEntry = useAppStore((s) => s.addHistoryEntry);
   const clearHistory = useAppStore((s) => s.clearHistory);
   const addFeedback = useAppStore((s) => s.addFeedback);
-  const guestPromptCount = useAppStore((s) => s.guestPromptCount);
-  const incrementGuestCount = useAppStore((s) => s.incrementGuestCount);
   const userPlan = useAppStore((s) => s.userPlan);
   const setUserPlan = useAppStore((s) => s.setUserPlan);
   const resetUserPlan = useAppStore((s) => s.resetUserPlan);
   const notification = useAppStore((s) => s.notification);
   const clearNotification = useAppStore((s) => s.clearNotification);
 
-  // ── Auto-clear notification after 3 seconds ───────────
+  // â”€â”€ Auto-clear notification after 3 seconds â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     if (notification) {
       const timer = setTimeout(clearNotification, 3000);
@@ -92,14 +90,14 @@ const AppContent = () => {
     }
   }, [notification, clearNotification]);
 
-  // ── Auto-open auth modal when navigated here from a PrivateRoute redirect ──
+  // â”€â”€ Auto-open auth modal when navigated here from a PrivateRoute redirect â”€â”€
   useEffect(() => {
     if (location.state?.requireLogin && !isAuthenticated) {
       openAuth('login');
     }
   }, [location.state]);
 
-  // ── After auth success, close modal & resume ──────────
+  // â”€â”€ After auth success, close modal & resume â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     if (isAuthenticated && showAuthScreen) {
       closeAuth();
@@ -109,10 +107,10 @@ const AppContent = () => {
     }
   }, [isAuthenticated]);
 
-  // ── Sync history & subscription from server ───────────
+  // â”€â”€ Sync history & subscription from server â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     if (isAuthenticated) {
-      // Use api.get() — always fetches a fresh Supabase session token,
+      // Use api.get() â€” always fetches a fresh Supabase session token,
       // avoids the stale in-memory token race on page load.
       api.get('/user/analyses')
         .then(({ data }) => {
@@ -151,7 +149,7 @@ const AppContent = () => {
     }
   }, [isAuthenticated]);
 
-  // ── V2 async job watchers ─────────────────────────────
+  // â”€â”€ V2 async job watchers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   useEffect(() => {
     if (!useV2Jobs || !analyzeJob.result) return;
     setError(null);
@@ -175,35 +173,23 @@ const AppContent = () => {
     else if (status === 'failed') setNotification('Analysis failed.');
   }, [analyzeJob.job, useV2Jobs]);
 
-  // ── Core helpers ──────────────────────────────────────
+  // â”€â”€ Core helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   const applyAnalysisResult = useCallback(
     (result) => {
       setAnalysisResult(result);
       addHistoryEntry(result);
       navigate('/chat');
-
-      if (!isAuthenticated) {
-        incrementGuestCount();
-        const newCount = guestPromptCount + 1;
-
-        if (newCount >= FREE_PROMPT_LIMIT) {
-          setNotification(
-            `You've used all ${FREE_PROMPT_LIMIT} free analyses! Sign up for unlimited access.`
-          );
-          openAuth('register');
-        } else if (newCount === SOFT_NUDGE_AT) {
-          setNotification(
-            `You have ${FREE_PROMPT_LIMIT - newCount} free analyses left. Sign up to save your history and unlock unlimited prompts!`
-          );
-          openAuth('register');
-        }
-      }
     },
-    [isAuthenticated, guestPromptCount]
+    [isAuthenticated]
   );
 
   const handleAnalysis = useCallback(
     async (formData) => {
+      if (!isAuthenticated) {
+        setNotification('Sign in to optimize prompts and view proof.');
+        openAuth('register');
+        return;
+      }
       setLastFormData(formData);
       setIsLoading(true);
       setError(null);
@@ -412,7 +398,7 @@ const AppContent = () => {
     openAuth('login');
   }, []);
 
-  // ── Loading gate ──────────────────────────────────────
+  // â”€â”€ Loading gate â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
@@ -421,7 +407,7 @@ const AppContent = () => {
     );
   }
 
-  // ── Route definitions ─────────────────────────────────
+  // â”€â”€ Route definitions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   return (
     <Routes>
       <Route element={<MainLayout />}>
@@ -446,51 +432,53 @@ const AppContent = () => {
           }
         />
 
-        {/* Streaming chat */}
-        <Route
-          path="chat"
-          element={
-            <StreamingContainer
-              darkMode={darkMode}
-              onSaveToLibrary={savePromptToLibrary}
-              onRegenerate={handleRegenerate}
-              onExportMarkdown={downloadMarkdown}
-              onEditPrompt={editLivePrompt}
-              onCopyPrompt={copyLivePrompt}
-              onReplacePrompt={replaceWithLivePrompt}
-            />
-          }
-        />
 
-        {/* Results */}
-        <Route
-          path="results"
-          element={
-            <Suspense fallback={<PageSpinner />}>
-              <ResultsView
-                analysisResult={analysisResult}
-                historyItems={historyItems}
-                savedPrompts={savedPrompts}
-                onRegenerate={handleRegenerate}
-                onRefineWithFeedback={handleRefineWithFeedback}
-                onSaveToLibrary={savePromptToLibrary}
-                onExportMarkdown={downloadMarkdown}
-                onSubmitFeedback={handleSubmitFeedback}
-                onApplyTemplate={handleApplyTemplate}
-                onSendToABTest={handleSendToABTest}
-                previewMode={false}
-                onRequireLogin={handleRequireLogin}
-                onViewHistoryItem={handleViewHistoryItem}
-                darkMode={darkMode}
-              />
-            </Suspense>
-          }
-        />
 
-        {/* ─────────────────────────────────────────────────────── */}
-        {/* Authenticated-only routes — redirect to / if not signed in */}
-        {/* ─────────────────────────────────────────────────────── */}
+        {/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* Authenticated-only routes â€” redirect to / if not signed in */}
+        {/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
         <Route element={<PrivateRoute />}>
+          {/* Streaming chat */}
+          <Route
+            path="chat"
+            element={
+              <StreamingContainer
+                darkMode={darkMode}
+                onSaveToLibrary={savePromptToLibrary}
+                onRegenerate={handleRegenerate}
+                onExportMarkdown={downloadMarkdown}
+                onEditPrompt={editLivePrompt}
+                onCopyPrompt={copyLivePrompt}
+                onReplacePrompt={replaceWithLivePrompt}
+              />
+            }
+          />
+
+          {/* Results */}
+          <Route
+            path="results"
+            element={
+              <Suspense fallback={<PageSpinner />}>
+                <ResultsView
+                  analysisResult={analysisResult}
+                  historyItems={historyItems}
+                  savedPrompts={savedPrompts}
+                  onRegenerate={handleRegenerate}
+                  onRefineWithFeedback={handleRefineWithFeedback}
+                  onSaveToLibrary={savePromptToLibrary}
+                  onExportMarkdown={downloadMarkdown}
+                  onSubmitFeedback={handleSubmitFeedback}
+                  onApplyTemplate={handleApplyTemplate}
+                  onSendToABTest={handleSendToABTest}
+                  previewMode={false}
+                  onRequireLogin={handleRequireLogin}
+                  onViewHistoryItem={handleViewHistoryItem}
+                  darkMode={darkMode}
+                />
+              </Suspense>
+            }
+          />
+
           {/* Analytics */}
           <Route
             path="analytics"
@@ -656,9 +644,9 @@ const AppContent = () => {
             }
           />
         </Route>
-        {/* ─────────────────────────────────────────────────────── */}
+        {/* â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
 
-        {/* Public routes — accessible without authentication */}
+        {/* Public routes â€” accessible without authentication */}
 
         {/* Pricing */}
         <Route
@@ -679,7 +667,7 @@ const AppContent = () => {
         {/* Scorecard */}
         <Route path="scorecard" element={<ScorecardPage />} />
 
-        {/* Legal & Compliance (public — no auth needed) */}
+        {/* Legal & Compliance (public â€” no auth needed) */}
         <Route
           path="privacy"
           element={<Suspense fallback={<PageSpinner />}><PrivacyPolicy /></Suspense>}
@@ -693,7 +681,7 @@ const AppContent = () => {
           element={<Suspense fallback={<PageSpinner />}><CookiePolicy /></Suspense>}
         />
 
-        {/* Catch-all → redirect to home */}
+        {/* Catch-all â†’ redirect to home */}
         <Route
           path="*"
           element={
@@ -708,15 +696,16 @@ const AppContent = () => {
   );
 };
 
-// ── Root App wrapper ────────────────────────────────────
+// â”€â”€ Root App wrapper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function App() {
   return (
     <AuthProvider>
       <AppContent />
-      {/* ePrivacy-compliant cookie banner — mounts at root so it persists across routes */}
+      {/* ePrivacy-compliant cookie banner â€” mounts at root so it persists across routes */}
       <CookieBanner />
     </AuthProvider>
   );
 }
 
 export default App;
+

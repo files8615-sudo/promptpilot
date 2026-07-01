@@ -138,3 +138,45 @@ frontend/tests/.results/
 scratch/
 reports/
 runs.json
+
+# ===================================================
+# Debug / one-off scripts — never track in root
+# ===================================================
+fix_*.py
+debug_*.py
+diag_*.py
+extract_*.py
+recover_*.py
+restore_*.py
+reset_*.py
+generate_loadtest*.py
+assemble_panel.py
+instrument_providers.py
+check_invariants.py
+analyze_results.py
+stabilization_cockpit.py
+e2e_simulation.py
+
+# ===================================================
+# Backup files
+# ===================================================
+*.bak
+*.backup
+
+# ===================================================
+# Root artifact / temp files
+# ===================================================
+errors.txt
+temp_audit.txt
+analysis_panel_history.json
+extracted_html.txt
+extracted_js_rest.txt
+test_export.json
+VERIFICATION_RESULTS.json
+.dev_posture_consent.json
+
+# ===================================================
+# Playwright — single config only (.ts)
+# ===================================================
+playwright.config.js
+*.db

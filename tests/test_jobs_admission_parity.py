@@ -7,10 +7,10 @@ from routers import jobs as jobs_router
 @pytest.fixture(scope="function")
 def _override_auth():
     app.dependency_overrides[jobs_router.get_current_user_required] = lambda: "sub-test-user"
-    app.dependency_overrides[jobs_router.get_current_user_optional] = lambda: "sub-test-user"
+    app.dependency_overrides[jobs_router.get_current_user_required] = lambda: "sub-test-user"
     yield
     app.dependency_overrides.pop(jobs_router.get_current_user_required, None)
-    app.dependency_overrides.pop(jobs_router.get_current_user_optional, None)
+    pass
 
 
 def test_v2_analyze_respects_idempotency_key(client, monkeypatch, queue_test_doubles, _override_auth):

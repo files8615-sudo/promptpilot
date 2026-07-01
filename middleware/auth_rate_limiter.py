@@ -57,6 +57,8 @@ _SENSITIVE_PATHS = {
     "/auth/token",
     "/auth/login",
     "/auth/signin",
+    "/auth/register",    # IF-6: prevent account enumeration + spam registration
+    "/auth/signup",      # IF-6: alias
     "/auth/mfa/verify",
 }
 

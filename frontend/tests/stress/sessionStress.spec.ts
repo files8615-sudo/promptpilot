@@ -37,7 +37,6 @@ test.describe('Session Stress: Long-Running Stability', () => {
           notification: '',
           showAuthScreen: false,
           authMode: 'login',
-          guestPromptCount: 0,
           userPlan: null,
           selectedPrompt: '',
           lastFormData: null,

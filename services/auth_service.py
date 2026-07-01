@@ -1,4 +1,4 @@
-"""
+﻿"""
 Authentication Service -- Step 18
 Leverages Supabase Auth for SSO, Google login, email/password, and magic links.
 Replaces the need for external identity providers like WorkOS by natively using
@@ -67,7 +67,7 @@ async def _resolve_api_key_to_auth_context(
 
     try:
         async with AsyncSessionLocal() as db:
-            # ── New ApiKey table (production path) ─────────────────────
+            # â”€â”€ New ApiKey table (production path) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
             stmt = (
                 select(ApiKey)
                 .where(ApiKey.key_prefix == key_prefix)
@@ -96,7 +96,7 @@ async def _resolve_api_key_to_auth_context(
                     scopes=list(key.scopes or []),
                 )
 
-            # ── Fallback: legacy users.api_key_hash (hash-only lookup) ──────
+            # â”€â”€ Fallback: legacy users.api_key_hash (hash-only lookup) â”€â”€â”€â”€â”€â”€
             # NOTE: Plaintext api_key fallback has been permanently removed (F-02).
             # The migration window is closed. Only SHA-256 hash comparison is allowed.
             stmt2 = select(User).where(User.api_key_hash == key_hash)
@@ -107,7 +107,7 @@ async def _resolve_api_key_to_auth_context(
                 return None
 
             # P2-3 FIX: Use user.id (integer) not user.username (UUID string).
-            # Downstream plan enforcement does int(user_id) — passing username caused ValueError.
+            # Downstream plan enforcement does int(user_id) â€” passing username caused ValueError.
             return AuthContext(
                 user_id=str(user.id),
                 service_id=None,
@@ -124,15 +124,15 @@ async def _resolve_api_key_to_auth_context(
         return None
 
 
-# ── P1-1: API Key Scopes ────────────────────────────────────────────────────
+# â”€â”€ P1-1: API Key Scopes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 #
 # Available scopes:
-#   inference:read      – Completions and inference endpoints
-#   optimization:write  – /api/v1/optimize and variants
-#   admin:*             – Admin APIs (isolated, high-trust)
-#   billing:read        – Usage and billing visibility
-#   workspace:*         – Workspace memory operations
-#   insights:read       – Runtime dashboards and metrics
+#   inference:read      â€“ Completions and inference endpoints
+#   optimization:write  â€“ /api/v1/optimize and variants
+#   admin:*             â€“ Admin APIs (isolated, high-trust)
+#   billing:read        â€“ Usage and billing visibility
+#   workspace:*         â€“ Workspace memory operations
+#   insights:read       â€“ Runtime dashboards and metrics
 #
 VALID_SCOPES = {
     "inference:read",
@@ -169,7 +169,7 @@ async def create_api_key(
     """
     Create and persist a new API key.
     Returns (full_key, prefix, ApiKey_row).
-    IMPORTANT: full_key is returned exactly once — never stored, never retrievable again.
+    IMPORTANT: full_key is returned exactly once â€” never stored, never retrievable again.
     """
     from database.models import ApiKey
 
@@ -202,7 +202,7 @@ async def authenticate_api_key(
     """
     Authenticate an API key against the ApiKey table.
     Steps:
-      1. Extract prefix → fast indexed scan
+      1. Extract prefix â†’ fast indexed scan
       2. SHA-256 compare
       3. Check revoked_at IS NULL
       4. Optional scope check
@@ -282,46 +282,6 @@ def require_scope(scope: str):
 
 
 
-async def get_current_user_optional(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    db: AsyncSession = Depends(get_db),
-) -> Optional[str]:
-    # If middleware injected an AuthContext, prefer that (test-friendly bypass).
-    try:
-        if request is not None and getattr(request.state, "auth", None):
-            auth_ctx = request.state.auth
-            if getattr(auth_ctx, "user_id", None):
-                return auth_ctx.user_id
-    except Exception:
-        pass
-
-    if not credentials:
-        x_api_key = request.headers.get("x-api-key")
-        if x_api_key:
-            credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=x_api_key)
-        else:
-            return None
-
-    if credentials.credentials.startswith("sk-opt-"):
-        from sqlalchemy import select
-        from database.models import User
-        key_hash = _sha256_key(credentials.credentials)
-        stmt = select(User).where(User.api_key_hash == key_hash)
-        res = await db.execute(stmt)
-        user = res.scalars().first()
-        if user is None:
-            # Plaintext fallback removed (F-02). Hash-only lookup.
-            return None
-        return user.username
-
-    payload = await verify_token(credentials.credentials)
-    if payload is None:
-        return None
-
-    username: str = payload.get("sub")
-    return username
-
 async def get_current_user_required(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
@@ -364,7 +324,7 @@ async def get_current_user_required(
                 headers={"WWW-Authenticate": "Bearer"},
             )
         # P2-1 FIX: Return the authenticated username immediately.
-        # Previously missing — fell through to JWT path, causing 401 for all API key users.
+        # Previously missing â€” fell through to JWT path, causing 401 for all API key users.
         return user.username
 
     payload = await verify_token(credentials.credentials)
@@ -402,7 +362,7 @@ async def require_admin_role(credentials: HTTPAuthorizationCredentials = Depends
             headers={"WWW-Authenticate": "Bearer"},
         )
         
-    # Use canonical role extraction — checks app_metadata.role (Supabase hook)
+    # Use canonical role extraction â€” checks app_metadata.role (Supabase hook)
     # and falls back to top-level "role" claim. Both locations checked consistently.
     role = _extract_role_from_payload(payload)
     if role not in ("admin", "org_owner"):
@@ -434,8 +394,8 @@ def _extract_role_from_payload(payload: dict) -> str:
 
     Supabase puts role information in two possible locations depending on
     whether a custom_access_token_hook is configured:
-      1. app_metadata.role  — set by the DB hook (preferred)
-      2. Top-level "role"   — set in some custom JWT implementations
+      1. app_metadata.role  â€” set by the DB hook (preferred)
+      2. Top-level "role"   â€” set in some custom JWT implementations
 
     Returns the role string or "" if not found.
     """
@@ -447,13 +407,13 @@ def _extract_role_from_payload(payload: dict) -> str:
 
 async def resolve_local_user_id_from_sub(db: AsyncSession, supabase_sub: str) -> Optional[int]:
     """
-    Map Supabase JWT `sub` (UUID string) or `guest::ip::{ip}` string to local users.id,
+    Map Supabase JWT `sub` (UUID string) to local users.id,
     provisioning a stub row if needed.
 
     SECURITY (F-14): Format validation gates only the AUTO-PROVISIONING path.
     Existing users with any username are still resolved normally. Only UUID v4
-    subs, the `guest::ip::` prefix, and the loadtest dev-user sentinel are
-    allowed to trigger creation of new rows — preventing DB flooding via crafted
+    subs and the loadtest dev-user sentinel are
+    allowed to trigger creation of new rows â€” preventing DB flooding via crafted
     JWT `sub` claims.
     """
     import re as _re
@@ -462,16 +422,15 @@ async def resolve_local_user_id_from_sub(db: AsyncSession, supabase_sub: str) ->
         r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
         _re.IGNORECASE,
     )
-    _GUEST_RE = _re.compile(r"^guest::ip::[a-zA-Z0-9.\-:_]{1,45}$")
     _DEV_USER_RE = _re.compile(r"^dev-user-id-[0-9a-f\-]{1,40}$", _re.IGNORECASE)
 
     def _is_provisionable(sub: str) -> bool:
         return bool(
-            _UUID_RE.match(sub) or _GUEST_RE.match(sub) or _DEV_USER_RE.match(sub)
+            _UUID_RE.match(sub) or _DEV_USER_RE.match(sub)
         )
 
     db_service = DatabaseService(db)
-    # Always try lookup first — existing rows with any username format are valid.
+    # Always try lookup first â€” existing rows with any username format are valid.
     user = await db_service.get_current_user_by_username(supabase_sub) if hasattr(db_service, 'get_current_user_by_username') else await db_service.get_user_by_username(supabase_sub)
 
     if not user:
@@ -486,8 +445,6 @@ async def resolve_local_user_id_from_sub(db: AsyncSession, supabase_sub: str) ->
                 supabase_sub,
             )
             return None
-
-        # Sanitize guest username for email if needed
         safe_sub = supabase_sub.replace(":", "_").replace(" ", "_")
         placeholder_email = f"{safe_sub}@placeholder.com"
 
@@ -520,3 +477,5 @@ async def get_current_user_id(
     if user_id is None:
         raise HTTPException(status_code=500, detail="Unable to provision authenticated user")
     return user_id
+
+

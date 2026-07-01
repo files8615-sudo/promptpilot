@@ -476,13 +476,10 @@ async def optimize_prompt(
     db: AsyncSession = Depends(get_db),
 ):
     """Optimize prompt (migration target for legacy /analyze-prompt)."""
-    from services.auth_service import get_current_user_optional, resolve_local_user_id_from_sub, security
+    from services.auth_service import get_current_user_required, resolve_local_user_id_from_sub, security
 
     credentials = await security(http_request)
-    current_user_sub = await get_current_user_optional(http_request, credentials, db)
-    if not current_user_sub:
-        client_host = http_request.client.host if http_request.client else "unknown"
-        current_user_sub = f"guest:{client_host}"
+    current_user_sub = await get_current_user_required(http_request, credentials, db)
 
     local_user_id = await resolve_local_user_id_from_sub(db, current_user_sub)
     user = await db.get(User, local_user_id)

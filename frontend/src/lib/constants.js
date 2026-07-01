@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Expert prompt templates for the Library view.
  * Extracted from App.jsx to keep the main component clean.
  */
@@ -191,7 +191,7 @@ export const PAGE_TITLES = {
 };
 
 /**
- * Route path ↔ view key mapping.
+ * Route path â†” view key mapping.
  * This maps URL paths to the internal view keys used throughout the app.
  */
 export const ROUTE_MAP = {
@@ -208,20 +208,18 @@ export const ROUTE_MAP = {
   '/ab-test': 'ab_test',
 };
 
-/** Reverse lookup: view key → route path */
+/** Reverse lookup: view key â†’ route path */
 export const VIEW_TO_ROUTE = Object.fromEntries(
   Object.entries(ROUTE_MAP).map(([path, key]) => [key, path])
 );
 
-/** Free-tier guest limits — matches FREE plan quota in services/plan_config.py */
-export const FREE_PROMPT_LIMIT = 5;
-export const SOFT_NUDGE_AT     = 3;
-
 /** Plan upgrade nudge messages */
 export const PLAN_UPGRADE_NUDGE = {
-  free:     'You\'re on the Free plan (50 msgs/mo, BYOK). Upgrade to Starter for ₹99/mo — no API key needed.',
-  starter:  'You\'re on Starter (500 msgs/mo). Upgrade to Pro for ₹599/mo and unlock Claude Haiku 3.5 multi-model routing.',
-  pro:      'You\'re on Pro (1,500 msgs/mo). Upgrade to Team for ₹1,999/mo and unlock shared workspace + 6,000 msgs.',
-  team:     'You\'re on Team (6,000 msgs/mo). Upgrade to Business for ₹4,999/mo and unlock 15,000 msgs + 15 seats.',
-  business: 'You\'re on Business (15,000 msgs/mo). Upgrade to Enterprise for ₹9,999/mo and unlock Claude Sonnet 4, SSO & unlimited seats.',
+  free:     'You\'re on the Free plan (50 msgs/mo, BYOK). Upgrade to Starter for â‚¹99/mo â€” no API key needed.',
+  starter:  'You\'re on Starter (500 msgs/mo). Upgrade to Pro for â‚¹599/mo and unlock Claude Haiku 3.5 multi-model routing.',
+  pro:      'You\'re on Pro (1,500 msgs/mo). Upgrade to Team for â‚¹1,999/mo and unlock shared workspace + 6,000 msgs.',
+  team:     'You\'re on Team (6,000 msgs/mo). Upgrade to Business for â‚¹4,999/mo and unlock 15,000 msgs + 15 seats.',
+  business: 'You\'re on Business (15,000 msgs/mo). Upgrade to Enterprise for â‚¹9,999/mo and unlock Claude Sonnet 4, SSO & unlimited seats.',
 };
+
+

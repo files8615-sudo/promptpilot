@@ -215,12 +215,9 @@ export interface AppState {
   feedbacks: FeedbackEntry[];
   addFeedback: (entry: FeedbackEntry) => void;
 
-  // Guest Counter
-  guestPromptCount: number;
-  incrementGuestCount: () => void;
-
   // User Plan
   userPlan: UserPlan;
   setUserPlan: (plan: UserPlan) => void;
   resetUserPlan: () => void;
 }
+

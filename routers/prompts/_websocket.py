@@ -15,6 +15,7 @@ from services.task_queue import QueueOverloadedError, choose_queue, enqueue_job
 from services.task_store import mark_job_queued
 from services.websocket_auth import (
     enforce_websocket_auth_replay_safety,
+    enforce_websocket_connection_rate,
     get_websocket_trace_id,
     negotiate_websocket_auth,
     record_ws_negotiation,
@@ -207,6 +208,11 @@ async def websocket_inline_optimize(websocket: WebSocket):
     global _LOCAL_WS_CONNS
     from services.websocket_auth import enforce_websocket_limits
     enforce_websocket_limits(websocket, max_size=128 * 1024, max_rate=100, window=60.0)
+
+    # IF-11: Per-IP connection rate limit — reject before accept()
+    if not enforce_websocket_connection_rate(websocket):
+        await websocket.close(code=1008, reason="connection_rate_limit_exceeded")
+        return
 
     endpoint = "/api/ws/inline-optimize"
     negotiation = negotiate_websocket_auth(websocket)

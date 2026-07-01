@@ -33,7 +33,6 @@ test.describe('Interaction Burst: Rapid Multi-Action', () => {
           notification: '',
           showAuthScreen: false,
           authMode: 'login',
-          guestPromptCount: 0,
           userPlan: null,
           selectedPrompt: '',
           lastFormData: null,

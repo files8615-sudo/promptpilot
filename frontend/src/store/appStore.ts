@@ -80,8 +80,6 @@ export type AppState = {
   clearHistory: () => void;
   feedbacks: FeedbackEntry[];
   addFeedback: (entry: FeedbackEntry) => void;
-  guestPromptCount: number;
-  incrementGuestCount: () => void;
   userPlan: UserPlan;
   setUserPlan: (plan: UserPlan) => void;
   resetUserPlan: () => void;
@@ -198,14 +196,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updated = [entry, ...state.feedbacks];
       persistJSON('feedbacks', updated);
       return { feedbacks: updated };
-    }),
-
-  guestPromptCount: loadNumber('guestPromptCount', 0),
-  incrementGuestCount: () =>
-    set((state) => {
-      const next = state.guestPromptCount + 1;
-      secureStorage.setItem('guestPromptCount', String(next));
-      return { guestPromptCount: next };
     }),
 
   userPlan: DEFAULT_USER_PLAN,

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, WebSocket, WebSocketDisconnect, status, Request
+﻿from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, WebSocket, WebSocketDisconnect, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -29,7 +29,7 @@ except ImportError:
 import os
 from dotenv import load_dotenv
 
-# ── Environment Loading Strategy ───────────────────────────────────────────
+# â”€â”€ Environment Loading Strategy â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # 1. System environment variables (Docker/K8s) ALWAYS take precedence.
 # 2. We only load .env.local if ENV is not 'production' and we're NOT in Docker.
 # ---------------------------------------------------------------------------
@@ -39,7 +39,7 @@ env_name = os.getenv("ENV", "development").lower()
 if not is_docker:
     # Allow tests to disable dotenv via PYTHON_DOTENV_DISABLED
     if os.getenv("PYTHON_DOTENV_DISABLED", "").lower() not in {"1", "true", "yes"}:
-        # Load .env.local FIRST (real keys) — it takes priority over .env (dummy keys)
+        # Load .env.local FIRST (real keys) â€” it takes priority over .env (dummy keys)
         if env_name != "production" and os.path.exists(".env.local"):
             load_dotenv(".env.local", override=True)
         # .env provides defaults for any keys not set above
@@ -48,7 +48,7 @@ if not is_docker:
         # Dotenv disabled by environment; do not load .env files in tests
         pass
 
-# Debug prints — gated on DEBUG_ENV=true only to prevent credential leaks in logs.
+# Debug prints â€” gated on DEBUG_ENV=true only to prevent credential leaks in logs.
 # SECURITY: The previous condition `not is_docker` was True for every non-Docker runtime
 # (VMs, bare metal, cloud) and would print Redis URLs (with embedded passwords) on every
 # cold start. Now only explicit opt-in via DEBUG_ENV=true triggers output, and passwords
@@ -65,10 +65,10 @@ if os.getenv("DEBUG_ENV") == "true":
             _safe = "[parse error]"
         print(f"DEBUG: {_var}={_safe}")
 
-# ── CRITICAL SECURITY: Loadtest Bypass Fail-Safe ──────────────────────────
+# â”€â”€ CRITICAL SECURITY: Loadtest Bypass Fail-Safe â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # ENABLE_LOADTEST_BYPASS bypasses authentication and MUST NEVER be enabled
 # outside strictly controlled local/development environments.
-# SECURITY FIX: Previous guard only blocked `production`/`prod` — any other
+# SECURITY FIX: Previous guard only blocked `production`/`prod` â€” any other
 # value (staging, preprod, empty string) was silently allowed. Now we use an
 # explicit allowlist: only `development`, `dev`, `local`, and `test` may have
 # the bypass flag set. All other environments crash-fail at import time.
@@ -77,7 +77,7 @@ _bypass_on = os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower()
 _BYPASS_ALLOWED_ENVS = {"development", "dev", "local", "test"}
 # P1-2 FIX: Treat absent ENV as a non-development environment (fail-closed).
 # An unset ENV variable defaults to "" which is NOT in _BYPASS_ALLOWED_ENVS,
-# meaning any bypass flag will cause a RuntimeError — preventing accidental bypass
+# meaning any bypass flag will cause a RuntimeError â€” preventing accidental bypass
 # in Kubernetes pods where ENV is not explicitly set.
 if not _env:
     import sys
@@ -94,11 +94,11 @@ if _bypass_on in {"1", "true", "yes", "on"} and _env not in _BYPASS_ALLOWED_ENVS
         "Set ENABLE_LOADTEST_BYPASS=false and redeploy immediately."
     )
 if _bypass_on in {"1", "true", "yes", "on"}:
-    # Use standard print — setup_logging() may not have run yet
+    # Use standard print â€” setup_logging() may not have run yet
     print(f"SECURITY WARNING: ENABLE_LOADTEST_BYPASS is enabled. Current ENV={_env!r}")
 
 
-# ── CRITICAL SECURITY: TEST_MODE production guard ─────────────────────────
+# â”€â”€ CRITICAL SECURITY: TEST_MODE production guard â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # TEST_MODE=true relaxes validation, enables mock responses, and may skip
 # security checks. It MUST NEVER be set in production or staging.
 _test_mode_on = os.getenv("TEST_MODE", "false").strip().lower()
@@ -191,7 +191,7 @@ from shared_state import (
 )
 from services.metrics.exporter import collect_metrics as collect_queue_metrics
 from dependencies import get_db
-from services.auth_service import get_current_user_optional, get_current_user_required, get_current_user_id
+from services.auth_service import get_current_user_required, get_current_user_id
 from routers.users import router as users_router
 from routers.prompts import router as prompts_router
 from routers.analytics import router as analytics_router
@@ -336,7 +336,7 @@ def check_production_safety_attestation() -> None:
         # Previously the entire safety attestation was skipped when TESTING=true,
         # meaning a misconfigured production pod with TESTING=true bypassed ALL
         # safety guards. Now we log a CRITICAL warning and still verify the
-        # database is not SQLite/dev — the single most dangerous misconfiguration.
+        # database is not SQLite/dev â€” the single most dangerous misconfiguration.
         is_testing = bool(
             os.getenv("TESTING")
             or os.getenv("PYTEST_CURRENT_TEST")
@@ -393,7 +393,7 @@ async def lifespan(app: FastAPI):
     skip_heavy = should_skip_heavy_startup()
 
     # Startup
-    # ── Kill-Switch: hydrate in-memory mirror from Redis ──────────────────────
+    # â”€â”€ Kill-Switch: hydrate in-memory mirror from Redis â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # Bans survive pod restarts because they are stored in Redis (billing:disabled_entities).
     # We load them at startup so the in-memory read path is immediately correct.
     try:
@@ -477,7 +477,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Skipping default plan verification during startup: %s", exc)
 
-    # ── Provider Key Validation (cryptographic ping, not string inspection) ──
+    # â”€â”€ Provider Key Validation (cryptographic ping, not string inspection) â”€â”€
     # Fires concurrently for all configured providers. Non-fatal: the app
     # boots even if a provider is unreachable; circuit breakers handle
     # runtime degradation. A CRITICAL log is emitted if NO provider is live.
@@ -553,7 +553,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("DLQ consumer failed to start: %s", exc)
 
-        # ── System Guarantee Workers (v3.0) ────────────────────────
+        # â”€â”€ System Guarantee Workers (v3.0) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
         # 1. Degradation health probe
         try:
             from services.degradation_manager import get_degradation_manager
@@ -572,7 +572,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Cost ledger worker failed to start: %s", exc)
 
-        # 3. Cost reconciliation loop (Redis ↔ DB alignment)
+        # 3. Cost reconciliation loop (Redis â†” DB alignment)
         try:
             from services.strong_cost_accounting import get_strong_cost_accounting
             sca = get_strong_cost_accounting()
@@ -672,7 +672,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Adaptive stability controller failed to initialize: %s", exc)
 
-        # ── v3.2 System Hardening Services ─────────────────────────
+        # â”€â”€ v3.2 System Hardening Services â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
         # 12. Shard compaction & lifecycle (Part 1 v3.2)
         try:
@@ -744,7 +744,7 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             logger.warning("Reconciliation loop failed to start: %s", exc)
 
-    # ── P1: Real-Time Event Bus initialization ────────────────────────────
+    # â”€â”€ P1: Real-Time Event Bus initialization â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # No explicit startup needed -- event_bus uses the shared Redis client
     # and publishes fire-and-forget. Log readiness for observability.
     try:
@@ -765,7 +765,7 @@ async def lifespan(app: FastAPI):
     except Exception as _org_exc:
         logger.warning("Failed to initialize org policies: %s", _org_exc)
 
-    # ── Startup Health Banner ─────────────────────────────────────────────
+    # â”€â”€ Startup Health Banner â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     # Emit a single consolidated status line so it's easy to confirm the
     # system is correctly configured at a glance.
     try:
@@ -800,7 +800,7 @@ async def lifespan(app: FastAPI):
     except Exception as _banner_exc:
         logger.warning("Failed to emit startup banner: %s", _banner_exc)
 
-    # ── Phase 1: Control Plane Heartbeat & Watchdog ────────────────────────
+    # â”€â”€ Phase 1: Control Plane Heartbeat & Watchdog â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     try:
         from services.control_plane.heartbeat import ControlPlaneHeartbeat
         from services.control_plane.watchdog import ControlPlaneWatchdog
@@ -859,7 +859,7 @@ async def lifespan(app: FastAPI):
         dlq_task.cancel()
         await asyncio.gather(dlq_task, return_exceptions=True)
 
-    # ── Stop System Guarantee Workers (v3.0) ───────────────────
+    # â”€â”€ Stop System Guarantee Workers (v3.0) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     try:
         from services.degradation_manager import get_degradation_manager
         get_degradation_manager().stop_health_probe()
@@ -1025,7 +1025,7 @@ app.add_middleware(RequestLifecycleMiddleware) # centralized request lifecycle o
 from starlette.middleware.gzip import GZipMiddleware
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 
-# TLS/WSS enforcement — outermost layer (last added = first to execute in LIFO)
+# TLS/WSS enforcement â€” outermost layer (last added = first to execute in LIFO)
 # Enforces HTTPS redirect (301), HSTS, WSS-only WebSocket upgrades, security headers
 try:
     from middleware.tls_enforcement import TLSEnforcementMiddleware
@@ -1090,7 +1090,7 @@ app.include_router(billing.router, prefix="/api")
 app.include_router(billing.v1_router)
 app.include_router(governance.router, prefix="/api")
 
-# ── P1: Real-Time Event Gateway ──────────────────────────────────────────────
+# â”€â”€ P1: Real-Time Event Gateway â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.events_gateway import router as _events_router
     app.include_router(_events_router)
@@ -1098,7 +1098,7 @@ try:
 except Exception as _eg_exc:
     logger.warning("Event gateway failed to load: %s", _eg_exc)
 
-# ── P2: Enterprise Audit + Consistency Violation endpoints ────────────────────
+# â”€â”€ P2: Enterprise Audit + Consistency Violation endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.audit import router as _audit_router
     app.include_router(_audit_router)
@@ -1106,7 +1106,7 @@ try:
 except Exception as _ar_exc:
     logger.warning("Audit router failed to load: %s", _ar_exc)
 
-# ── P2: Response Schema Validation Middleware ─────────────────────────────────
+# â”€â”€ P2: Response Schema Validation Middleware â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from middleware.response_schema import ResponseSchemaMiddleware
     app.add_middleware(ResponseSchemaMiddleware)
@@ -1114,7 +1114,7 @@ try:
 except Exception as _rsm_exc:
     logger.warning("ResponseSchemaMiddleware failed to load: %s", _rsm_exc)
 
-# ── Runtime Insights Dashboard API ───────────────────────────────────────────
+# â”€â”€ Runtime Insights Dashboard API â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.runtime_insights import router as _runtime_insights_router
     app.include_router(_runtime_insights_router)
@@ -1122,7 +1122,7 @@ try:
 except Exception as _ri_exc:
     logger.warning("Runtime insights router failed to load: %s", _ri_exc)
 
-# ── P2-2: API Key Lifecycle Management ───────────────────────────────────────
+# â”€â”€ P2-2: API Key Lifecycle Management â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.key_management import router as _key_mgmt_router
     app.include_router(_key_mgmt_router)
@@ -1130,7 +1130,7 @@ try:
 except Exception as _km_exc:
     logger.warning("Key management router failed to load: %s", _km_exc)
 
-# ── Phase 7: Security Dashboard ───────────────────────────────────────────────
+# â”€â”€ Phase 7: Security Dashboard â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.security_dashboard import router as _sec_dashboard_router
     app.include_router(_sec_dashboard_router)
@@ -1138,7 +1138,7 @@ try:
 except Exception as _sd_exc:
     logger.warning("Security dashboard router failed to load: %s", _sd_exc)
 
-# ── Phase 6: Extension & CLI Auth ─────────────────────────────────────────────
+# â”€â”€ Phase 6: Extension & CLI Auth â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from services.extension_auth import router as _ext_auth_router
     app.include_router(_ext_auth_router)
@@ -1147,7 +1147,17 @@ except Exception as _ea_exc:
     logger.warning("Extension auth router failed to load: %s", _ea_exc)
 
 
+
 app.add_exception_handler(Exception, global_exception_handler)
+
+# RO-11: Structured APIError handler â€” converts errors/codes.py APIError to JSON
+from errors.codes import APIError as _APIError
+from fastapi.responses import JSONResponse as _JSONResponse
+
+@app.exception_handler(_APIError)
+async def api_error_handler(request: Request, exc: _APIError) -> _JSONResponse:
+    """Convert structured APIError to a machine-readable JSON response."""
+    return _JSONResponse(status_code=exc.http_status, content=exc.to_dict())
 
 app.include_router(users_router)
 app.include_router(prompts_router)
@@ -1161,8 +1171,39 @@ app.include_router(jobs_router, tags=["Jobs"])
 app.include_router(command_center_router, prefix="/ws/command-center", tags=["Command Center WebSockets"])
 app.include_router(v3_autonomy_router, tags=["V3 Autonomy"])
 
+
+# LT-13: GDPR Article 17 "Right to Erasure" endpoint
+@app.delete(
+    "/api/gdpr/me/delete",
+    status_code=202,
+    tags=["GDPR"],
+    summary="Request account deletion (GDPR Article 17)",
+    description=(
+        "Initiates the erasure pipeline for the authenticated user's data. "
+        "Usage records are anonymized; all other PII is hard-deleted. "
+        "An audit record is written for compliance. "
+        "Pass ?dry_run=true to inspect what would be deleted without making changes."
+    ),
+)
+async def gdpr_delete_me(
+    dry_run: bool = False,
+    current_user=Depends(get_current_user_required),
+):
+    """GDPR Article 17 â€” Right to Erasure."""
+    from services.gdpr.deletion_pipeline import run_deletion_pipeline
+    result = await run_deletion_pipeline(
+        user_id=current_user.id,
+        requested_by="user_self",
+        dry_run=dry_run,
+    )
+    return {
+        "status":    "accepted" if not dry_run else "dry_run",
+        "message":   "Your data deletion request has been processed." if not dry_run else "Dry run â€” no data was modified.",
+        "pipeline":  result,
+    }
+
 # DEDUPLICATION FIX (Phase 1): payments_router, ab_tests_router, and jobs_router
-# were previously mounted twice — once with a proper prefix (canonical) and once
+# were previously mounted twice â€” once with a proper prefix (canonical) and once
 # without prefix (legacy). The duplicate mounts caused:
 #   - Double middleware traversal on every request
 #   - Ambiguous Prometheus route label cardinality
@@ -1185,7 +1226,7 @@ try:
 except Exception as _jwks_exc:
     logger.warning("JWKS router failed to load: %s", _jwks_exc)
 
-# ── Extension Runtime Policy (Kill Switch) ─────────────────────────────────────
+# â”€â”€ Extension Runtime Policy (Kill Switch) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.extension_policy import router as _ext_policy_router
     app.include_router(_ext_policy_router)
@@ -1208,7 +1249,7 @@ if _os.getenv("CHAOS_ENABLED", "false").lower() in ("1", "true", "yes"):
     app.include_router(_chaos_router)
     logger.warning("CHAOS MODE ACTIVE -- internal fault injection endpoints registered")
 
-# ── Enterprise SOC & Spend Guardrails ───────────────────────────────────
+# â”€â”€ Enterprise SOC & Spend Guardrails â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.soc_router import router as _soc_router
     app.include_router(_soc_router)
@@ -1454,6 +1495,16 @@ class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
+    # IF-17: Honeypot field â€” must be empty. Hidden from humans via CSS.
+    # Bots auto-fill this field, exposing themselves. Never shown in OpenAPI docs.
+    website: str = Field(default="", exclude=True, json_schema_extra={"hidden": True})
+
+    @field_validator("website")
+    @classmethod
+    def reject_bots(cls, v: str) -> str:
+        if v:  # Any non-empty value = bot
+            raise ValueError("Invalid registration attempt")
+        return v
 
 
 class LoginRequest(BaseModel):
@@ -1493,7 +1544,71 @@ async def ready():
     return {"status": "ok"}
 
 
+# LT-12: Feature flag inspection endpoint (admin only)
+@app.get("/api/admin/flags", include_in_schema=True, tags=["Admin"],
+         summary="List all feature flags and their current values")
+async def list_feature_flags(current_user=Depends(get_current_user_required)):
+    """Returns all registered feature flags and their current resolved values."""
+    if not getattr(current_user, "is_superuser", False):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    from services.feature_flags.openfeature import list_flags
+    return {"flags": list_flags()}
 
+
+# LT-16: Prompt versioning API
+@app.post("/api/prompts/templates", tags=["Prompt Templates"], status_code=201)
+async def create_prompt_template(
+    name: str, content: str, description: str = "",
+    current_user=Depends(get_current_user_required),
+):
+    """Create a new saved prompt template with versioning."""
+    from services.prompt_versioning import create_template
+    template = await create_template(
+        user_id=current_user.id, name=name, initial_content=content, description=description,
+    )
+    return {"template_id": template.id, "version": 1, "name": template.name}
+
+
+@app.post("/api/prompts/templates/{template_id}/versions", tags=["Prompt Templates"])
+async def save_prompt_version(
+    template_id: int, content: str, commit_message: str = "",
+    current_user=Depends(get_current_user_required),
+):
+    """Save a new version of an existing prompt template."""
+    from services.prompt_versioning import save_version
+    version = await save_version(template_id=template_id, user_id=current_user.id,
+                                 new_content=content, commit_message=commit_message)
+    return {"version_number": version.version_number, "content_hash": version.content_hash}
+
+
+@app.get("/api/prompts/templates/{template_id}/versions", tags=["Prompt Templates"])
+async def get_prompt_versions(template_id: int, current_user=Depends(get_current_user_required)):
+    """List all versions of a prompt template."""
+    from services.prompt_versioning import list_versions
+    versions = await list_versions(template_id)
+    return {"versions": [{"version_number": v.version_number, "created_at": v.created_at.isoformat(),
+                          "commit_message": v.commit_message} for v in versions]}
+
+
+@app.get("/api/prompts/templates/{template_id}/diff", tags=["Prompt Templates"])
+async def diff_prompt_versions(
+    template_id: int, from_version: int, to_version: int,
+    current_user=Depends(get_current_user_required),
+):
+    """Compute a unified diff between two versions of a prompt template."""
+    from services.prompt_versioning import diff_versions
+    return await diff_versions(template_id, from_version, to_version)
+
+
+# LT-15: Ollama provider â€” list available models on the self-hosted instance
+@app.get("/api/providers/ollama/models", tags=["Providers"])
+async def list_ollama_models(current_user=Depends(get_current_user_required)):
+    """Return models available on the configured Ollama endpoint (self-hosted plans)."""
+    from services.llm.ollama_adapter import OllamaAdapter, _OLLAMA_ENABLED
+    if not _OLLAMA_ENABLED:
+        raise HTTPException(status_code=404, detail="Ollama provider is not enabled on this deployment.")
+    models = await OllamaAdapter().list_models()
+    return {"provider": "ollama", "models": models}
 
 
 @app.get("/metrics", include_in_schema=False)
@@ -1513,7 +1628,7 @@ async def metrics(request: Request):
             if ipaddress.ip_address(client_ip) in ipaddress.ip_network(scraper_cidr, strict=False):
                 return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
         except ValueError:
-            pass  # malformed IP — fall through to token check
+            pass  # malformed IP â€” fall through to token check
 
     # 2. Allow requests with a valid Bearer token (any authenticated user)
     auth_header = request.headers.get("Authorization", "")
@@ -1523,7 +1638,7 @@ async def metrics(request: Request):
         if payload is not None:
             return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-    # 3. Deny everything else — do not expose internal metrics publicly
+    # 3. Deny everything else â€” do not expose internal metrics publicly
     return Response(
         content='{"error": "Unauthorized"}',
         status_code=401,
@@ -1581,7 +1696,7 @@ async def websocket_analytics(websocket: WebSocket):
 
     # JWT auth is negotiated from RFC6455 subprotocols:
     # preferred ["auth.bearer", "auth.token.<jwt>"], legacy ["auth.bearer.<jwt>"].
-    # RFC 6455 §11.3.4: the server MUST respond with a chosen subprotocol during
+    # RFC 6455 Â§11.3.4: the server MUST respond with a chosen subprotocol during
     # The accept response must echo an exact client-offered protocol.
     negotiation = negotiate_websocket_auth(websocket)
     trace_id = get_websocket_trace_id(websocket)
@@ -1692,7 +1807,7 @@ async def websocket_analytics(websocket: WebSocket):
 async def submit_feedback(
     feedback: FeedbackModel,
     request: Request,
-    current_user: Optional[str] = Depends(get_current_user_optional),
+    current_user: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -2113,7 +2228,7 @@ async def delete_user_data(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    GDPR Article 17 — Right to Erasure.
+    GDPR Article 17 â€” Right to Erasure.
     Deletes all PII-bearing rows for the authenticated user, executes Data Encryption Key (DEK)
     shredding for instant cryptographic erasure, purges exact/semantic vector caches from Redis,
     redacts raw prompt and generated output fields in historical PromptAnalysis records before physical
@@ -2138,7 +2253,7 @@ async def delete_user_data(
         await db.commit()
         await db.refresh(user)
 
-    # Step 2-6 (anonymise, redact, delete DB rows) — unchanged above this block
+    # Step 2-6 (anonymise, redact, delete DB rows) â€” unchanged above this block
     # Step 2: Evict all user-associated exact and semantic vector keys from Redis
     await purge_user_cache(current_user_id)
 
@@ -2252,7 +2367,7 @@ async def delete_user_data(
         await db.delete(user)
     await db.commit()
 
-    # Step 7: GDPR DELETION FIX — purge Redis auth keys (sessions, refresh tokens, MFA)
+    # Step 7: GDPR DELETION FIX â€” purge Redis auth keys (sessions, refresh tokens, MFA)
     # THEN generate certificate. Certificate is only issued after all data is confirmed deleted.
     # GDPRDeletionService raises RuntimeError if the Redis purge fails, preventing a
     # false certificate from being issued for a user whose auth data is still live.
@@ -2266,9 +2381,9 @@ async def delete_user_data(
     }
 
 
-# ───────────────────────────────────────────────────────────────
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 # GDPR COMPLIANCE ENDPOINTS
-# ───────────────────────────────────────────────────────────────
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 class ErasureVerifyRequest(BaseModel):
     certificate_id: str
@@ -2376,7 +2491,7 @@ async def record_user_consent(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    GDPR Article 13/14 — Record explicit informed consent.
+    GDPR Article 13/14 â€” Record explicit informed consent.
     Sets consent_tos + consent_timestamp on the authenticated user's record.
     """
     from database.models import utcnow
@@ -2401,7 +2516,7 @@ async def update_privacy_settings(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    GDPR Article 7 — Right to withdraw consent.
+    GDPR Article 7 â€” Right to withdraw consent.
     Allows authenticated users to toggle prompt caching consent at any time.
     """
     user_result = await db.execute(select(User).filter_by(id=current_user_id))
@@ -2626,7 +2741,7 @@ async def developer_mode(
     from routers.prompts import _build_prompt_request_from_analysis_request, _run_prompt_analysis
     prompt_req = _build_prompt_request_from_analysis_request(analysis_req)
 
-    # ── Privacy cache bypass: respect user's opt-in preference ────────────────
+    # â”€â”€ Privacy cache bypass: respect user's opt-in preference â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     user_result = await db.execute(select(User).filter_by(username=current_user))
     db_user = user_result.scalars().first()
     if db_user and not db_user.prompt_cache_opt_in:

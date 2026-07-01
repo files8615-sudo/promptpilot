@@ -40,7 +40,6 @@ export async function injectFullStore(page: Page): Promise<void> {
           notification: '',
           showAuthScreen: false,
           authMode: 'login',
-          guestPromptCount: 0,
           userPlan: null,
           selectedPrompt: '',
           lastFormData: null,
