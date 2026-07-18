@@ -22,12 +22,14 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ─────────────────────────────────────────────
+from config.settings import get_settings
+
+settings = get_settings()
 # Average output tokens produced by the LLM per optimization iteration.
-AVG_OUTPUT_TOKENS = int(os.getenv("TOKEN_BUDGET_AVG_OUTPUT", "400"))
+AVG_OUTPUT_TOKENS = settings.token_budget_avg_output
 
 # Approximate cost per 1k tokens in USD (blended across cheap/mid/high tiers).
-COST_PER_1K_TOKENS = float(os.getenv("TOKEN_BUDGET_COST_PER_1K", "0.002"))
+COST_PER_1K_TOKENS = settings.token_budget_cost_per_1k
 
 # Number of optimization iterations per mode.
 MODE_LOOP_MAP: dict[str, int] = {
@@ -38,15 +40,14 @@ MODE_LOOP_MAP: dict[str, int] = {
 }
 
 # Per-plan token budget caps per single request (total tokens across all loops).
-# Override via env vars: TOKEN_BUDGET_FREE, TOKEN_BUDGET_STARTER, etc.
 PLAN_BUDGETS: dict[str, int] = {
-    "free":         int(os.getenv("TOKEN_BUDGET_FREE",         "4000")),
-    "starter":      int(os.getenv("TOKEN_BUDGET_STARTER",      "8000")),
-    "pro":          int(os.getenv("TOKEN_BUDGET_PRO",          "20000")),
-    "team":         int(os.getenv("TOKEN_BUDGET_TEAM",         "60000")),
-    "pro_plus":     int(os.getenv("TOKEN_BUDGET_TEAM",         "60000")),
-    "enterprise":   int(os.getenv("TOKEN_BUDGET_ENTERPRISE",   "60000")),
-    "unlimited":    int(os.getenv("TOKEN_BUDGET_UNLIMITED",    "999999")),
+    "free":         settings.token_budget_free,
+    "starter":      settings.token_budget_starter,
+    "pro":          settings.token_budget_pro,
+    "team":         settings.token_budget_team,
+    "pro_plus":     settings.token_budget_team,
+    "enterprise":   settings.token_budget_enterprise,
+    "unlimited":    settings.token_budget_unlimited,
 }
 
 # Mode downgrade chain: when over-budget, step down through this sequence.

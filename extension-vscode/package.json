@@ -76,6 +76,48 @@
         "command": "universal-ai.viewSecurityAuditLog",
         "title": "Universal AI: View Security Audit Log",
         "category": "Universal AI"
+      },
+      {
+        "command": "universal-ai.lockToContext",
+        "title": "PromptPilot: Lock Folder to Context",
+        "category": "PromptPilot",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "universal-ai.excludeFromContext",
+        "title": "PromptPilot: Exclude Folder from Context",
+        "category": "PromptPilot",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "universal-ai.clearContextLock",
+        "title": "PromptPilot: Clear Context Lock",
+        "category": "PromptPilot",
+        "icon": "$(unlock)"
+      },
+      {
+        "command": "universal-ai.viewContextLock",
+        "title": "PromptPilot: View Context Lock",
+        "category": "PromptPilot",
+        "icon": "$(info)"
+      },
+      {
+        "command": "universal-ai.openPanel.roi",
+        "title": "PromptPilot: Open ROI Dashboard",
+        "category": "PromptPilot",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "universal-ai.openPanel.score",
+        "title": "PromptPilot: Open AI Score",
+        "category": "PromptPilot",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "universal-ai.openPanel.pro",
+        "title": "PromptPilot: Open Pro Dashboard",
+        "category": "PromptPilot",
+        "icon": "$(star)"
       }
     ],
     "keybindings": [
@@ -84,8 +126,65 @@
         "key": "ctrl+shift+o",
         "mac": "cmd+shift+o",
         "when": "editorTextFocus"
+      },
+      {
+        "command": "universal-ai.openPanel.roi",
+        "key": "ctrl+8",
+        "mac": "cmd+8"
+      },
+      {
+        "command": "universal-ai.openPanel.score",
+        "key": "ctrl+9",
+        "mac": "cmd+9"
+      },
+      {
+        "command": "universal-ai.openPanel.pro",
+        "key": "ctrl+0",
+        "mac": "cmd+0"
       }
     ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "universal-ai.lockToContext",
+          "when": "explorerResourceIsFolder",
+          "group": "promptpilot@1"
+        },
+        {
+          "command": "universal-ai.excludeFromContext",
+          "when": "explorerResourceIsFolder",
+          "group": "promptpilot@2"
+        },
+        {
+          "command": "universal-ai.clearContextLock",
+          "when": "explorerResourceIsFolder",
+          "group": "promptpilot@3"
+        },
+        {
+          "command": "universal-ai.viewContextLock",
+          "when": "explorerResourceIsFolder",
+          "group": "promptpilot@4"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "universal-ai.lockToContext",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "universal-ai.excludeFromContext",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "universal-ai.clearContextLock",
+          "when": "workspaceFolderCount > 0"
+        },
+        {
+          "command": "universal-ai.viewContextLock",
+          "when": "workspaceFolderCount > 0"
+        }
+      ]
+    },
     "viewsContainers": {
       "sidebar": [
         {
@@ -193,6 +292,7 @@
     "zustand": "4.5.6"
   },
   "devDependencies": {
+    "@rollup/rollup-win32-x64-msvc": "4.62.2",
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.85.0",
     "@typescript-eslint/eslint-plugin": "^7.0.0",

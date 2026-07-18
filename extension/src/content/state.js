@@ -36,7 +36,14 @@ export const state = {
   detectedLevelBadge: "⚪",
   detectedLevelLabel: "",
   suggestedMode: null,              // what the system recommends the user switch to
-  manualModeOverride: false         // true when user manually picked a mode (disables auto-hints)
+  manualModeOverride: false,        // true when user manually picked a mode (disables auto-hints)
+
+  // PromptPilot — new fields
+  floatingCard: null,               // the glassmorphism floating card element
+  _cardHideTimer: null,             // auto-hide timer for the floating card
+  lastScoreResult: null,            // ScoreResult from scorer.js
+  lastCostResult: null,             // CostEstimate from costing.js
+  pendingPreset: null,              // rewrite preset requested by the user ("professional", "shorter", etc.)
 };
 
 // Example setters

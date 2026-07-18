@@ -7,8 +7,11 @@ from typing import Any, Optional
 
 from config import MODEL_METRICS
 
-PRICING_VERSION = os.getenv("PRICING_VERSION", "2026-06-v3")
-USD_TO_INR = float(os.getenv("INR_TO_USD_RATE", os.getenv("USD_TO_INR", "83.0")))
+from config.settings import get_settings
+
+settings = get_settings()
+PRICING_VERSION = settings.pricing_version
+USD_TO_INR = settings.inr_to_usd_rate
 
 # ── Canonical provider cost table (USD per 1M tokens) ─────────────────────────
 # Source: official provider pricing pages, June 2026.
@@ -65,7 +68,7 @@ def _audit_pricing_overrides() -> None:
     for model, blended in _HIGH_OUTPUT_RATIO_MODELS:
         key = _re.sub(r"[^a-zA-Z0-9]+", "_", model.strip()).strip("_").upper()
         env_key = f"PRICE_{key}_OUTPUT_USD_PER_1M"
-        if not os.getenv(env_key):
+        if not get_settings().get_env(env_key):
             missing.append((model, blended, env_key))
 
     if missing:
@@ -78,7 +81,7 @@ def _audit_pricing_overrides() -> None:
                 "Set %s=<real_rate> to prevent margin bleed.",
                 model, blended, env_key,
             )
-        if os.getenv("PRICING_AUDIT_STRICT", "").lower() in ("1", "true", "yes"):
+        if get_settings().pricing_audit_strict:
             raise RuntimeError(
                 f"PRICING_AUDIT_STRICT=true: {len(missing)} model(s) missing OUTPUT price overrides. "
                 f"Set the PRICE_*_OUTPUT_USD_PER_1M env vars before deploying."
@@ -134,8 +137,8 @@ def get_model_pricing(model: str) -> ModelPricing:
     blended = _safe_float(metrics.get("cost"), default=0.0)
 
     key = _env_key_for_model(model_id)
-    input_override = os.getenv(f"PRICE_{key}_INPUT_USD_PER_1M")
-    output_override = os.getenv(f"PRICE_{key}_OUTPUT_USD_PER_1M")
+    input_override = get_settings().get_env(f"PRICE_{key}_INPUT_USD_PER_1M")
+    output_override = get_settings().get_env(f"PRICE_{key}_OUTPUT_USD_PER_1M")
 
     input_rate = _safe_float(input_override, default=blended)
     output_rate = _safe_float(output_override, default=blended)

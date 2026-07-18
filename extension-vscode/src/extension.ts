@@ -33,10 +33,19 @@ import { AnalysisCodeLensProvider }  from './providers/AnalysisCodeLens';
 import { UniversalAIChatParticipant } from './participants/UniversalAIChat';
 import { registerCommands }          from './commands/CommandRegistry';
 import { securityGuard }             from './security/SecurityGuard';
+import { repositoryIntelligence }    from './pipeline/RepositoryIntelligence';
 import { useStore }                  from './store';
 import { logStructured }             from './utils/logger';
 import type { PlatformEvent }        from './eventClient';
 import { degradedMode }             from './degraded/DegradedModeManager';
+import { repositoryMemory }          from './pipeline/RepositoryMemory';
+import { workspaceIntelligence }     from './pipeline/WorkspaceIntelligence';
+import { architectureIntelligence }  from './pipeline/ArchitectureIntelligence';
+import { liveTokenMeter }            from './pipeline/LiveTokenMeter';
+import { WeeklyDigest }              from './services/WeeklyDigest';
+import { taskSuccessMonitor }        from './pipeline/TaskSuccessMonitor';
+import { contextLockManager }        from './services/ContextLockManager';
+import { autoModeController }        from './services/AutoModeController';
 
 import * as Sentry from '@sentry/node';
 
@@ -317,7 +326,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   // ── 6. Webview provider ──────────────────────────────────────────────────
-  _analysisProvider = new AnalysisPanelProvider(context.extensionUri);
+  _analysisProvider = new AnalysisPanelProvider(context.extensionUri, context);
   context.subscriptions.push(_analysisProvider);
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('universal-ai.analysisPanel', _analysisProvider)
@@ -337,6 +346,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       context,
       auth,
       analysisProvider: getProvider,
+    })
+  );
+
+  // ── 8c. Predictive prefetch — start Wave 1 engines on keystroke pause ────
+  // When the developer pauses typing for 500ms, we speculatively run
+  // WorkspaceIntelligence, ArchitectureIntelligence, GitIntelligence, and
+  // KnowledgeEngine so their results are cached before "Optimize" is clicked.
+  // This makes the pipeline feel instant on the first run.
+  let _prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.scheme !== 'file') { return; }
+      if (_prefetchTimer) { clearTimeout(_prefetchTimer); }
+      _prefetchTimer = setTimeout(() => {
+        const activeFile = vscode.workspace.asRelativePath(e.document.uri);
+        void import('./pipeline/PipelineOrchestrator').then(({ prefetchPipeline }) => {
+          void prefetchPipeline(activeFile);
+        });
+      }, 500);
     })
   );
 
@@ -458,6 +486,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const chatParticipant = new UniversalAIChatParticipant(context);
   context.subscriptions.push(chatParticipant);
 
+  // ── 10. Repository Intelligence DB & Symbol Graph ────────────────────────
+  await repositoryIntelligence.initialize(context);
+
+  // ── 11. Repository Memory (persist architecture, business rules, hot modules)
+  await repositoryMemory.init(context);
+
+  // ── 12. Workspace Intelligence (one-time topology scan) ───────────────────
+  void workspaceIntelligence.analyze();
+
+  // ── 13. Architecture Intelligence (one-time pattern detection) ───────────
+  void architectureIntelligence.analyze();
+
+  // ── 14. Live Token Meter (status-bar real-time token counter) ─────────────
+  context.subscriptions.push({ dispose: () => liveTokenMeter.dispose() });
+
+  // ── 15. Phase 1: Weekly Digest (Monday morning AI Efficiency report) ──────
+  const weeklyDigest = new WeeklyDigest(context);
+  weeklyDigest.start();
+  context.subscriptions.push(weeklyDigest);
+
+  // ── 16. Phase 2: AI Context Lock ───────────────────────────────────────────
+  contextLockManager.activate(context);
+
+  // ── 17. Phase 2: Auto Mode Controller ──────────────────────────────────────
+  autoModeController.activate(context);
+
   logStructured('info', 'extension', 'activated');
   vscode.window.showInformationMessage(
     'Universal AI Extension ready. Press Ctrl+Shift+O to optimize selection.'
@@ -470,6 +524,15 @@ export async function deactivate(): Promise<void> {
   eventClient.disconnect();
   eventClient.clearHandlers();   // Not optional — method always exists
   jwtRefreshService.stop();
+
+  // Phase 1: cancel all in-flight task success watchers
+  taskSuccessMonitor.disposeAll();
+
+  // Phase 2: dispose context lock watcher
+  contextLockManager.dispose();
+
+  // Phase 2: dispose auto mode (stops clipboard poll)
+  autoModeController.dispose();
 
   securityGuard.clearAuditLog();
   useStore.getState().setJwtToken(null);

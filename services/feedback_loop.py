@@ -36,15 +36,17 @@ from services.stability_rate_limiter import ChangeCategory, get_stability_limite
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ──────────────────────────────────────────────
-FEEDBACK_WINDOW_SECONDS = int(os.getenv("FEEDBACK_WINDOW_SEC", "3600"))   # 1-hr rolling window
-TUNING_INTERVAL_SECONDS = int(os.getenv("TUNING_INTERVAL_SEC", "300"))    # run tuner every 5 min
-TUNING_COOLDOWN_SECONDS = int(os.getenv("TUNING_COOLDOWN_SEC", "120"))    # min 2 min between adjustments
-MIN_SIGNALS_TO_TUNE = int(os.getenv("TUNING_MIN_SIGNALS", "20"))          # need ≥20 signals
+from config.settings import get_settings
+
+settings = get_settings()
+FEEDBACK_WINDOW_SECONDS = settings.feedback_window_sec
+TUNING_INTERVAL_SECONDS = settings.tuning_interval_sec
+TUNING_COOLDOWN_SECONDS = settings.tuning_cooldown_sec
+MIN_SIGNALS_TO_TUNE = settings.tuning_min_signals
 
 # Bounded delta -- how much each tuning cycle can change thresholds
-MAX_COMPRESSION_DELTA = float(os.getenv("TUNING_MAX_COMP_DELTA", "0.03"))   # ±3%
-MAX_SIMILARITY_DELTA = float(os.getenv("TUNING_MAX_SIM_DELTA", "0.02"))     # ±2%
+MAX_COMPRESSION_DELTA = settings.tuning_max_comp_delta
+MAX_SIMILARITY_DELTA = settings.tuning_max_sim_delta
 
 REDIS_SIGNALS = "feedback:v26:signals"
 REDIS_STATE = "feedback:v26:threshold_state"

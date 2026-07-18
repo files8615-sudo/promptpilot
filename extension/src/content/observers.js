@@ -1,6 +1,6 @@
 import { state } from "./state";
 import { isPromptInputElement } from "./utils";
-import { cleanupFloatingButton, cleanupPanel, cleanupSuggestionBox, createSuggestionBox, queueLiveSuggestions } from "./ui";
+import { cleanupFloatingButton, cleanupPanel, cleanupSuggestionBox, createSuggestionBox, queueLiveSuggestions, cleanupFloatingCard } from "./ui";
 import { MODEL_HOST_PATTERNS } from "./config";
 
 function isModelPage() {
@@ -17,28 +17,46 @@ function isLikelyNeedsOptimization(text) {
   return hasVagueSignal || (hasQuestionMark && value.length >= 60);
 }
 
-export function setupObservers({ onSelectionChange, onOptimizeShortcut: _onOptimizeShortcut, cancelActiveStream }) {
+export function setupObservers({ onSelectionChange, onOptimizeShortcut: _onOptimizeShortcut, cancelActiveStream, onPromptInput, interceptSubmitForPii }) {
   const onMouseUp = () => setTimeout(onSelectionChange, 0);
   const onKeyUp = (event) => {
     if (event.key === "Escape") {
       cancelActiveStream();
       cleanupFloatingButton();
       cleanupPanel();
+      cleanupFloatingCard();
       return;
     }
     setTimeout(onSelectionChange, 0);
   };
   const onKeyDown = (event) => {
-    // Escape key handling only — shortcut now handled by commands API in background.js
     if (event.key === "Escape") {
       cancelActiveStream();
       cleanupFloatingButton();
       cleanupPanel();
+      cleanupFloatingCard();
+    }
+    // PII intercept: Enter (without shift) in a prompt input
+    if (event.key === "Enter" && !event.shiftKey && interceptSubmitForPii && isModelPage()) {
+      const target = event.target;
+      if (!isPromptInputElement(target)) return;
+      const text = (target.value || target.textContent || "").trim();
+      if (!text || text.length < 5) return;
+      // Run async PII check; if blocked, prevent default
+      event.preventDefault();
+      event.stopPropagation();
+      interceptSubmitForPii(text).then((blocked) => {
+        if (!blocked) {
+          // Re-dispatch Enter to native input
+          target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true }));
+        }
+      });
     }
   };
   const onScroll = () => {
     cleanupFloatingButton();
     cleanupSuggestionBox();
+    cleanupFloatingCard();
   };
   const onMouseDown = (event) => {
     if (state.lastMousedownInsideExtension) {
@@ -83,7 +101,12 @@ export function setupObservers({ onSelectionChange, onOptimizeShortcut: _onOptim
     const target = event.target;
     if (!isPromptInputElement(target)) return;
     state.activeInputEl = target;
-    if (isLikelyNeedsOptimization(target.value) && !state.suggestionBox) {
+    const text = (target.value || target.textContent || "").trim();
+
+    // PromptPilot: trigger floating card scoring
+    if (onPromptInput) onPromptInput(text, target);
+
+    if (isLikelyNeedsOptimization(text) && !state.suggestionBox) {
       createSuggestionBox(target);
     }
     if (state.suggestionBox) {

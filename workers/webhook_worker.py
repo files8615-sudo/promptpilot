@@ -6,12 +6,14 @@ from sqlalchemy import select, func
 from database.models import AsyncSessionLocal, ProcessedWebhook
 from services.payments.webhook_processors import RazorpayWebhookProcessor, StripeWebhookProcessor
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
 # P3-1 FIX: Configuration for retry limits and DLQ alerting.
-WEBHOOK_MAX_RETRIES = int(os.getenv("WEBHOOK_MAX_RETRIES", "5"))
-WEBHOOK_DLQ_ALERT_THRESHOLD = int(os.getenv("WEBHOOK_DLQ_ALERT_THRESHOLD", "10"))
-WEBHOOK_STALE_MINUTES = int(os.getenv("WEBHOOK_STALE_MINUTES", "5"))
+WEBHOOK_MAX_RETRIES = get_settings().webhook_max_retries
+WEBHOOK_DLQ_ALERT_THRESHOLD = get_settings().webhook_dlq_alert_threshold
+WEBHOOK_STALE_MINUTES = get_settings().webhook_stale_minutes
 
 
 async def _alert_dlq(dlq_count: int) -> None:

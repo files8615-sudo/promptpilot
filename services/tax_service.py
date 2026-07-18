@@ -21,9 +21,12 @@ from decimal import Decimal
 from typing import Optional
 
 # Company's GSTIN and state code (update via env)
-COMPANY_GSTIN       = os.getenv("COMPANY_GSTIN", "")
-COMPANY_STATE_CODE  = os.getenv("COMPANY_STATE_CODE", "29")   # Karnataka = 29
-GST_RATE            = Decimal(os.getenv("GST_RATE", "0.18"))  # 18%
+from config.settings import get_settings
+
+settings = get_settings()
+COMPANY_GSTIN       = settings.company_gstin
+COMPANY_STATE_CODE  = settings.company_state_code
+GST_RATE            = Decimal(str(settings.gst_rate))
 
 # EU VAT rates per country (ISO 3166-1 alpha-2) — simplified subset
 EU_VAT_RATES: dict[str, Decimal] = {

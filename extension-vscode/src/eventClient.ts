@@ -250,11 +250,14 @@ class EventClient {
       .replace(/^http:\/\//, 'ws://')
       .replace(/\/$/, '');
 
-    // Include cursor in URL — server replays missed events server-side
-    const url = `${wsBase}/ws/events?last_event_id=${encodeURIComponent(this._lastEventId)}`;
+    // P1-2 SECURITY FIX: Pass token via query parameter instead of subprotocol
+    // to prevent JWT leakage in WebSocket upgrade request headers logged by proxies.
+    // The token is still transmitted over TLS (wss://) so it remains encrypted in transit.
+    const url = `${wsBase}/ws/events?last_event_id=${encodeURIComponent(this._lastEventId)}&token=${encodeURIComponent(token)}`;
 
     try {
-      const socket = new WebSocket(url, ['auth.bearer', `auth.token.${token}`]);
+      // No longer pass token in subprotocol array - server reads from query param
+      const socket = new WebSocket(url);
       this.ws = socket;
       this._attachHandlers(socket, epoch);
       logStructured('info', 'eventClient', 'websocket connect started', { apiBaseUrl: this._apiBaseUrl, cursor: this._lastEventId, epoch });

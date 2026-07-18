@@ -6,8 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 
+from config.settings import get_settings as _get_settings
+_gs_settings = _get_settings()
+
 # ── Startup validation ──────────────────────────────────────────────────────
-_AUDIT_HMAC_SECRET: str | None = os.getenv("AUDIT_LOG_HMAC_SECRET")
+_AUDIT_HMAC_SECRET: str | None = _gs_settings.audit_log_hmac_secret or None
 if not _AUDIT_HMAC_SECRET or _AUDIT_HMAC_SECRET.strip() in ("", "default-insecure-secret", "CHANGE_ME_GENERATE_32_CHARS_MINIMUM"):
     raise RuntimeError(
         "AUDIT_LOG_HMAC_SECRET is not set or is using an insecure default. "
@@ -15,8 +18,8 @@ if not _AUDIT_HMAC_SECRET or _AUDIT_HMAC_SECRET.strip() in ("", "default-insecur
     )
 _AUDIT_HMAC_SECRET_BYTES: bytes = _AUDIT_HMAC_SECRET.encode()
 
-# Exchange rate -- prefer configurable env var over hardcoded constant
-_INR_TO_USD: float = float(os.getenv("INR_TO_USD_RATE", "83.0"))
+# Exchange rate -- prefer configurable settings over hardcoded constant
+_INR_TO_USD: float = _gs_settings.inr_to_usd_rate
 
 from database.models import (
     Plan,

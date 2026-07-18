@@ -4,6 +4,7 @@ import redis.asyncio as redis
 import time
 import logging
 from collections import deque
+from config.settings import get_settings
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from typing import Optional, List, Dict
 from fastapi import Request, HTTPException
@@ -215,7 +216,7 @@ def _build_redis_client(url: str):
         return redis.Redis.from_url(
             url,
             decode_responses=True,
-            max_connections=int(os.getenv("REDIS_MAX_CONNECTIONS", "200")),
+            max_connections=get_settings().redis_max_connections,
             socket_keepalive=True,
             socket_connect_timeout=2,
             socket_timeout=3,
@@ -231,7 +232,8 @@ def get_queue_redis_client():
     """Redis client used by queue/job state/event paths."""
     global _queue_redis_client
     if _queue_redis_client is None:
-        redis_url = os.getenv("REDIS_QUEUE_URL") or os.getenv("REDIS_URL")
+        settings = get_settings()
+        redis_url = settings.redis_queue_url or settings.redis_url
         if redis_url:
             _queue_redis_client = _build_redis_client(redis_url)
             logger.debug("Queue Redis client initialized (url masked)")
@@ -242,7 +244,8 @@ def get_cache_redis_client():
     """Redis client used by cache/rate limit/admission paths."""
     global _cache_redis_client
     if _cache_redis_client is None:
-        redis_url = os.getenv("REDIS_CACHE_URL") or os.getenv("REDIS_URL")
+        settings = get_settings()
+        redis_url = settings.redis_cache_url or settings.redis_url
         if redis_url:
             _cache_redis_client = _build_redis_client(redis_url)
             logger.debug("Cache Redis client initialized (url masked)")
@@ -253,14 +256,15 @@ def get_pubsub_redis_client():
     """Redis client used strictly for pub/sub (WebSockets, events) to avoid blocking pools."""
     global _pubsub_redis_client
     if _pubsub_redis_client is None:
-        redis_url = os.getenv("REDIS_PUBSUB_URL") or os.getenv("REDIS_URL")
+        settings = get_settings()
+        redis_url = settings.redis_pubsub_url or settings.redis_url
         if redis_url:
             # PubSub uses a specialized connection pool
             try:
                 _pubsub_redis_client = redis.Redis.from_url(
                     redis_url,
                     decode_responses=True,
-                    max_connections=int(os.getenv("REDIS_PUBSUB_MAX_CONNECTIONS", "50")),
+                    max_connections=settings.redis_pubsub_max_connections,
                     socket_keepalive=True,
                     socket_connect_timeout=2,
                     socket_timeout=3,
@@ -277,7 +281,8 @@ def get_lock_redis_client():
     """Redis client used strictly for distributed lock coordination (Redlock)."""
     global _lock_redis_client
     if _lock_redis_client is None:
-        redis_url = os.getenv("REDIS_LOCK_URL") or os.getenv("REDIS_URL")
+        settings = get_settings()
+        redis_url = settings.redis_lock_url or settings.redis_url
         if redis_url:
             _lock_redis_client = _build_redis_client(redis_url)
             logger.debug("Lock Redis client initialized (url masked)")
@@ -288,7 +293,8 @@ def get_billing_redis_client():
     """Redis client used strictly for billing queue buffering."""
     global _billing_redis_client
     if _billing_redis_client is None:
-        redis_url = os.getenv("REDIS_BILLING_URL") or os.getenv("REDIS_URL")
+        settings = get_settings()
+        redis_url = settings.redis_billing_url or settings.redis_url
         if redis_url:
             _billing_redis_client = _build_redis_client(redis_url)
             logger.debug("Billing Redis client initialized (url masked)")

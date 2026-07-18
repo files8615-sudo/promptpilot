@@ -63,13 +63,15 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ──────────────────────────────────────────────────────────────
-MEMORY_SHORT_TTL_SECONDS = int(os.getenv("MEMORY_SHORT_TTL_SECONDS", str(60 * 60 * 24)))  # 24 h
-MEMORY_SHORT_MAX_ENTRIES = int(os.getenv("MEMORY_SHORT_MAX_ENTRIES", "20"))
-MEMORY_SIMILARITY_THRESHOLD = float(os.getenv("MEMORY_SIMILARITY_THRESHOLD", "0.80"))
-MEMORY_DECAY_FACTOR = float(os.getenv("MEMORY_DECAY_FACTOR", "0.95"))          # per-day multiplier
-MEMORY_DECAY_MIN_SCORE = float(os.getenv("MEMORY_DECAY_MIN_SCORE", "0.10"))    # prune below this
-MEMORY_TOP_K = int(os.getenv("MEMORY_TOP_K", "5"))
+from config.settings import get_settings
+
+settings = get_settings()
+MEMORY_SHORT_TTL_SECONDS = settings.memory_short_ttl_seconds
+MEMORY_SHORT_MAX_ENTRIES = settings.memory_short_max_entries
+MEMORY_SIMILARITY_THRESHOLD = settings.memory_similarity_threshold
+MEMORY_DECAY_FACTOR = settings.memory_decay_factor
+MEMORY_DECAY_MIN_SCORE = settings.memory_decay_min_score
+MEMORY_TOP_K = settings.memory_top_k
 
 
 # ── Utility: cosine similarity ─────────────────────────────────────────────────

@@ -144,7 +144,8 @@ async def reconcile_user_wallet(
         # caused false containment events on normal reconciliation variance.
         # CONTAINMENT_DRIFT_MULTIPLIER defaults to 1000, meaning drift must
         # exceed 1000 energy points before a subscription is force-suspended.
-        _containment_multiplier = int(os.getenv("CONTAINMENT_DRIFT_MULTIPLIER", "1000"))
+        from config.settings import get_settings
+        _containment_multiplier = get_settings().containment_drift_multiplier
         if drift > (DRIFT_THRESHOLD_POINTS * _containment_multiplier):
             logger.critical(
                 "CONTAINMENT: Suspending subscription for user_id=%s due to severe drift=%d",

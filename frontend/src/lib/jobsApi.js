@@ -1,7 +1,7 @@
 import { API_BASE_URL } from "../config";
 
 export async function enqueueAnalyzeJob(payload, authHeaders = {}, idempotencyKey = "") {
-  const response = await fetch(`${API_BASE_URL}/v2/jobs/analyze`, {
+  const response = await fetch(`${API_BASE_URL}/api/v2/jobs/analyze`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -20,7 +20,7 @@ export async function enqueueAnalyzeJob(payload, authHeaders = {}, idempotencyKe
 }
 
 export async function getAnalyzeJobStatus(jobId, authHeaders = {}) {
-  const response = await fetch(`${API_BASE_URL}/v2/jobs/${jobId}`, {
+  const response = await fetch(`${API_BASE_URL}/api/v2/jobs/${jobId}`, {
     method: "GET",
     headers: {
       ...authHeaders,

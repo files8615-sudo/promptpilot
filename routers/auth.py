@@ -50,18 +50,20 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
-_HTTPS_ONLY = os.getenv("SECURE_COOKIES", "true").lower() not in ("0", "false", "no")
-_OIDC_PROVIDER_URL = os.getenv("OIDC_PROVIDER_URL", "")   # e.g. https://accounts.google.com
+from config.settings import get_settings
+
+_HTTPS_ONLY = get_settings().secure_cookies
+_OIDC_PROVIDER_URL = get_settings().oidc_provider_url
 
 # AUTH-05 RESIDUAL FIX: Validate APP_URL/FRONTEND_URL against ALLOWED_REDIRECT_URIS.
 # The OAuth callback redirects to APP_URL. If APP_URL is misconfigured (e.g., points
 # to an attacker domain), the authorization code is forwarded to an attacker.
 # Validate at import time so the server refuses to start with a dangerous config.
-_APP_URL = os.getenv("APP_URL", os.getenv("FRONTEND_URL", "http://localhost:5173")).rstrip("/")
+_APP_URL = get_settings().app_url.rstrip("/")
 _ALLOWED_REDIRECT_URIS: list[str] = [
-    u.strip() for u in os.getenv("ALLOWED_REDIRECT_URIS", "http://localhost").split(",") if u.strip()
+    u.strip() for u in get_settings().allowed_redirect_uris.split(",") if u.strip()
 ]
-_DEPLOY_ENV_AUTH = os.getenv("DEPLOY_ENV", "development").lower()
+_DEPLOY_ENV_AUTH = get_settings().env.lower()
 
 def _validate_app_url_against_allowed_uris() -> None:
     """Fail startup if APP_URL domain is not covered by ALLOWED_REDIRECT_URIS."""
@@ -641,7 +643,7 @@ async def _exchange_code_with_provider(code: str, redirect_uri: str, code_verifi
     provider_url = _OIDC_PROVIDER_URL
     if not provider_url:
         # Supabase handles this differently - use their token endpoint
-        supabase_url = os.getenv("SUPABASE_URL", "")
+        supabase_url = get_settings().supabase_url
         if supabase_url:
             provider_url = supabase_url
         else:
@@ -652,7 +654,7 @@ async def _exchange_code_with_provider(code: str, redirect_uri: str, code_verifi
         import httpx
         from services.security.ssrf_protection import SSRFSafeAsyncTransport
         token_endpoint = f"{provider_url}/auth/v1/token?grant_type=pkce"
-        anon_key = os.getenv("SUPABASE_ANON_KEY", "")
+        anon_key = get_settings().supabase_anon_key
         headers = {"apikey": anon_key, "Content-Type": "application/json"} if anon_key else {}
 
         async with httpx.AsyncClient(transport=SSRFSafeAsyncTransport(), timeout=10.0) as client:
@@ -939,17 +941,12 @@ async def _require_admin(request: Request) -> str:
 # P2-5 fix: state removed from start response - client never needs it.
 # ---------------------------------------------------------------------------
 
-_VSCODE_EXTENSION_ID = os.getenv(
-    "VSCODE_EXTENSION_ID",
-    "promptpilot.promptpilot-vscode",  # Must match package.json publisher.name
-)
+_VSCODE_EXTENSION_ID = get_settings().vscode_extension_id or "promptpilot.promptpilot-vscode"
 # APP_BASE_URL: set this to your real production URL in the deployment environment.
 # Example: APP_BASE_URL=https://app.promptpilot.ai
-_APP_BASE_URL = os.getenv("APP_BASE_URL", "https://app.promptpilot.ai")
-_VSCODE_AUTH_REDIRECT = os.getenv(
-    "VSCODE_AUTH_REDIRECT_URI", f"{_APP_BASE_URL}/auth/vscode/callback"
-)
-_VSCODE_OTP_TTL = int(os.getenv("VSCODE_OTP_TTL_SECONDS", "60"))   # one-time code lifetime
+_APP_BASE_URL = get_settings().app_base_url
+_VSCODE_AUTH_REDIRECT = get_settings().vscode_auth_redirect or f"{_APP_BASE_URL}/auth/vscode/callback"
+_VSCODE_OTP_TTL = get_settings().vscode_otp_ttl_seconds
 
 
 class VSCodeStartRequest(BaseModel):

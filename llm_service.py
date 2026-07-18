@@ -1,4 +1,5 @@
 import os
+from config.settings import get_settings
 import json
 import random
 import re
@@ -33,8 +34,8 @@ def _get_shared_http_client() -> httpx.AsyncClient:
         _shared_http_client = GovernedHTTPClientFactory.create_async_client(
             timeout=httpx.Timeout(30.0, connect=5.0),
             limits=httpx.Limits(
-                max_connections=int(os.getenv("HTTP_CLIENT_MAX_CONNECTIONS", "100")),
-                max_keepalive_connections=int(os.getenv("HTTP_CLIENT_MAX_KEEPALIVE", "20")),
+                max_connections=100,
+                max_keepalive_connections=20,
                 keepalive_expiry=30,
             ),
             follow_redirects=False,
@@ -50,15 +51,15 @@ async def close_shared_http_client() -> None:
     _shared_http_client = None
 
 # Maximum tokens we allow in LLM output before truncating (safety guard)
-LLM_MAX_OUTPUT_TOKENS = int(os.getenv("LLM_MAX_OUTPUT_TOKENS", "10000"))
-LLM_FALLBACK_CACHE_TTL_SECONDS = int(os.getenv("LLM_FALLBACK_CACHE_TTL_SECONDS", "600"))
-LLM_FALLBACK_CACHE_MAX_ENTRIES = int(os.getenv("LLM_FALLBACK_CACHE_MAX_ENTRIES", "256"))
+LLM_MAX_OUTPUT_TOKENS = get_settings().llm_max_output_tokens
+LLM_FALLBACK_CACHE_TTL_SECONDS = 600
+LLM_FALLBACK_CACHE_MAX_ENTRIES = 256
 
 # ── Tail-latency hedging constants ────────────────────────────
 # HEDGE_RATIO: fraction of requests that fire a speculative second-provider call.
 # Set to 0 to disable hedging entirely.
-HEDGE_RATIO          = float(os.getenv("HEDGE_RATIO", "0.10"))   # 10 % of requests
-HEDGE_TIMEOUT_FACTOR = float(os.getenv("HEDGE_TIMEOUT_FACTOR", "0.70"))  # fire at 70 % of p95
+HEDGE_RATIO          = 0.10   # 10 % of requests
+HEDGE_TIMEOUT_FACTOR = 0.70  # fire at 70 % of p95
 
 # Prometheus counter -- incremented every time a hedge call is fired
 HEDGE_FIRED_TOTAL = Counter("hedge_fired_total", "Speculative hedge requests fired", ["primary_provider"])
@@ -73,7 +74,7 @@ _semaphore_lock = _threading.Lock()
 _loop_semaphores: dict[int, asyncio.Semaphore] = {}
 _loop_provider_semaphores: dict[int, dict[str, asyncio.Semaphore]] = {}
 
-_GLOBAL_CONCURRENCY = int(os.getenv("LLM_GLOBAL_CONCURRENCY", "20"))
+_GLOBAL_CONCURRENCY = get_settings().llm_global_concurrency
 _PROVIDER_CONCURRENCY = {
     "groq": 16, "openai": 6, "claude": 4, "gemini": 6, "ollama": 4,
 }
@@ -135,13 +136,13 @@ class LLMService:
         self._fallback_cache_lock = _threading.Lock()
 
         # Initialize Groq if a real API key is available
-        groq_key = os.getenv("GROQ_API_KEY", "")
+        groq_key = get_settings().groq_api_key
         _is_real_groq = groq_key and not groq_key.startswith("your_") and len(groq_key) > 20
         if _is_real_groq:
             self.groq_client = AsyncGroq(api_key=groq_key)
 
         # Initialize OpenAI if a real API key is available
-        openai_key = os.getenv("OPENAI_API_KEY", "")
+        openai_key = get_settings().openai_api_key
         _is_real_key = openai_key and not openai_key.startswith("your_") and len(openai_key) > 20
         if _is_real_key:
             self.openai_client = AsyncOpenAI(api_key=openai_key)
@@ -158,15 +159,15 @@ class LLMService:
         return self.openai_client is not None
 
     def is_claude_available(self) -> bool:
-        key = os.getenv("ANTHROPIC_API_KEY", "")
+        key = get_settings().anthropic_api_key
         return bool(key and not key.startswith("your_") and len(key) > 20)
 
     def is_gemini_available(self) -> bool:
-        key = os.getenv("GEMINI_API_KEY", "")
+        key = get_settings().gemini_api_key
         return bool(key and not key.startswith("your_") and len(key) > 20)
 
     def is_ollama_available(self) -> bool:
-        return bool(os.getenv("OLLAMA_BASE_URL")) and os.getenv("OLLAMA_BASE_URL") != "http://localhost:11434"
+        return bool(get_settings().ollama_base_url) and get_settings().ollama_base_url != "http://localhost:11434"
 
     async def call(
         self,
@@ -293,7 +294,7 @@ class LLMService:
 
     async def enhance_prompt_detailed(self, request_data: dict, analysis_data: dict, base_prompt: str, provider: str = "groq", model: Optional[str] = None, fallback: bool = True) -> Any:
         """Compatibility wrapper used by the main pipeline to make enhancement calls observable."""
-        selected_model = model or request_data.get("model_name") or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        selected_model = model or request_data.get("model_name") or get_settings().groq_model
         messages = self._build_enhancement_messages(request_data, analysis_data, base_prompt)
         response = await self.call(
             messages=messages,
@@ -439,7 +440,7 @@ class LLMService:
             "analysis": analysis_data,
             "base_prompt": base_prompt,
             "mode": mode,
-            "model": model or request_data.get("model_name") or os.getenv("DEFAULT_MODEL", "llama-3.3-70b-versatile"),
+            "model": model or request_data.get("model_name") or get_settings().groq_model,
             "raw_prompt": request_data.get("raw_prompt", ""),
             "target_mode": request_data.get("target_mode", "auto"),
         }
@@ -532,7 +533,7 @@ class LLMService:
             analysis_data,
             base_prompt,
             provider="groq",
-            model=request_data.get("model_name") or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+            model=request_data.get("model_name") or get_settings().groq_model,
             fallback=False,
         )
 
@@ -559,7 +560,7 @@ class LLMService:
 
         async with _get_global_llm_semaphore():
             if self.groq_client:
-                groq_model_name = model or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+                groq_model_name = model or get_settings().groq_model
                 try:
                     groq_cb = get_circuit_breaker("groq", model=groq_model_name)
                 except TypeError:
@@ -568,7 +569,7 @@ class LLMService:
                 groq_cb = None
 
             if self.openai_client:
-                openai_model_name = model or request_data.get("model_name") or os.getenv("OPENAI_MODEL", "gpt-4")
+                openai_model_name = model or request_data.get("model_name") or get_settings().openai_model
                 try:
                     openai_cb = get_circuit_breaker("openai", model=openai_model_name)
                 except TypeError:
@@ -636,7 +637,7 @@ class LLMService:
             analysis_data,
             base_prompt,
             provider="openai",
-            model=request_data.get("model_name") or os.getenv("OPENAI_MODEL", "gpt-4"),
+            model=request_data.get("model_name") or get_settings().openai_model,
             fallback=False,
         )
 
@@ -646,7 +647,7 @@ class LLMService:
             analysis_data,
             base_prompt,
             provider="claude",
-            model=request_data.get("model_name") or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022"),
+            model=request_data.get("model_name") or get_settings().anthropic_model,
             fallback=False,
         )
 
@@ -668,8 +669,8 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            api_key = os.getenv("GEMINI_API_KEY")
-            model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+            api_key = get_settings().gemini_api_key
+            model = get_settings().gemini_model
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
             body = {
@@ -709,8 +710,8 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-            model = os.getenv("OLLAMA_MODEL", "llama3.1")
+            base_url = get_settings().ollama_base_url
+            model = "llama3.1"
             body = {"model": model, "prompt": f"{instruction}\n\n{payload_text}", "stream": False}
             resp = await self.http_client.post(f"{base_url}/api/generate", json=body)
             if resp.status_code >= 300:
@@ -943,7 +944,7 @@ class LLMService:
         if not candidate_providers:
             return None
 
-        primary_model = model or request_data.get("model_name") or os.getenv("DEFAULT_MODEL", "llama-3.3-70b-versatile")
+        primary_model = model or request_data.get("model_name") or get_settings().groq_model
         fallback_providers = [p for p in candidate_providers if p != primary_provider]
         gateway_retries = 1 if mode == "architect" else 0
 
@@ -1189,7 +1190,7 @@ class LLMService:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
 
-            model_name = model or request_data.get("model_name") or os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+            model_name = model or request_data.get("model_name") or get_settings().groq_model
             response = await self.groq_client.chat.completions.create(
                 model=model_name,
                 messages=[
@@ -1259,7 +1260,7 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            model_name = model or request_data.get("model_name") or os.getenv("OPENAI_MODEL", "gpt-4")
+            model_name = model or request_data.get("model_name") or get_settings().openai_model
 
             response = await self.openai_client.chat.completions.create(
                 model=model_name,
@@ -1330,13 +1331,13 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            api_key = os.getenv("ANTHROPIC_API_KEY")
+            api_key = get_settings().anthropic_api_key
             headers = {
                 "x-api-key": api_key,
                 "anthropic-version": "2023-06-01",
                 "content-type": "application/json",
             }
-            model_name = model or os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+            model_name = model or get_settings().anthropic_model
             body = {
                 "model": model_name,
                 "max_tokens": 1200,
@@ -1394,8 +1395,8 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            api_key = os.getenv("GEMINI_API_KEY")
-            model_name = model or os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+            api_key = get_settings().gemini_api_key
+            model_name = model or get_settings().gemini_model
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
             body = {
                 "contents": [
@@ -1457,8 +1458,8 @@ class LLMService:
         try:
             instruction = self._enhance_instruction(target_mode)
             payload_text = self._build_enhancement_payload(request_data, analysis_data, base_prompt)
-            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-            model_name = model or os.getenv("OLLAMA_MODEL", "llama3.1")
+            base_url = get_settings().ollama_base_url
+            model_name = model or "llama3.1"
             body = {"model": model_name, "prompt": f"{instruction}\n\n{payload_text}", "stream": False}
             resp = await self.http_client.post(f"{base_url}/api/generate", json=body)
             if resp.status_code >= 300:

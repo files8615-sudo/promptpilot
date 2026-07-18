@@ -59,10 +59,12 @@ from services.trace_context import get_trace_id
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ──────────────────────────────────────────────
-MAX_DEVIATION_PCT = float(os.getenv("DRIFT_MAX_DEVIATION_PCT", "15"))  # ±15%
-DRIFT_CHECK_INTERVAL_SEC = int(os.getenv("DRIFT_CHECK_INTERVAL_SEC", "120"))  # 2 min
-SOFT_CORRECTION_STEP_PCT = float(os.getenv("DRIFT_SOFT_STEP_PCT", "5"))  # 5% per cycle
+from config.settings import get_settings
+
+settings = get_settings()
+MAX_DEVIATION_PCT = settings.drift_max_deviation_pct
+DRIFT_CHECK_INTERVAL_SEC = settings.drift_check_interval_sec
+SOFT_CORRECTION_STEP_PCT = settings.drift_soft_step_pct
 AUDIT_LOG_MAX = 1000
 
 # Redis key for current runtime config (mirrors policy engine)
@@ -436,7 +438,7 @@ class DriftProtector:
                     margin_pct, total_cost_usd, total_revenue_usd
                 )
                 # Send mock/real slack alert
-                slack_webhook = os.getenv("SLACK_WEBHOOK_URL")
+                slack_webhook = get_settings().slack_webhook_url
                 if slack_webhook:
                     await self._send_slack_alert(margin_pct, total_cost_usd, total_revenue_usd, slack_webhook)
                     

@@ -46,7 +46,7 @@ const ByokManager = ({ darkMode }) => {
     setLoading(true);
     setError('');
     try {
-      const response = await api.get('/v1/keys');
+      const response = await api.get('/api/v1/keys');
       setPlatformKey(response.data.platform_api_key || '');
       
       const keyMap = {};
@@ -79,7 +79,7 @@ const ByokManager = ({ darkMode }) => {
     setError('');
     setSuccess('');
     try {
-      await api.post('/v1/keys', {
+      await api.post('/api/v1/keys', {
         provider_id: providerId,
         api_key: newKeyInput.trim(),
       });
@@ -104,7 +104,7 @@ const ByokManager = ({ darkMode }) => {
     setError('');
     setSuccess('');
     try {
-      await api.delete(`/v1/keys/${providerId}`);
+      await api.delete(`/api/v1/keys/${providerId}`);
       setSuccess(`Deleted ${provName} API key.`);
       await fetchKeys();
     } catch (err) {

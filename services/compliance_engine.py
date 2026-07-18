@@ -1,4 +1,6 @@
 import re
+import os
+from config.settings import get_settings
 import logging
 import asyncio
 from typing import List, Tuple, Optional, Dict, Any
@@ -173,8 +175,7 @@ class SubprocessorWhitelist:
         """Return True if provider is in the compliant subprocessor whitelist, else False."""
         if not provider:
             return False
-        import os
-        if os.getenv("BYPASS_ENTERPRISE_SAFE_MODE") == "1":
+        if get_settings().bypass_enterprise_safe_mode:
             return True
         p = provider.lower()
         if p == "anthropic":
@@ -193,7 +194,10 @@ def generate_erasure_certificate(user_id: int, key_version: str = "v1") -> dict:
     timestamp = datetime.datetime.utcnow().isoformat() + "Z"
     
     # Sign the erasure payload using the platform KEK/master key as a mock HSM key
-    master_key = os.getenv("AEGIS_MASTER_KEY", "default-aegis-sovereign-master-key-32-chars-long!")
+    settings = get_settings()
+    master_key = settings.aegis_master_key
+    if not master_key:
+        raise ValueError("AEGIS_MASTER_KEY must be provided")
     msg = f"user_id:{user_id}|timestamp:{timestamp}|status:cryptographically_erased_via_gee"
     
     if key_version == "v1":
@@ -237,7 +241,10 @@ def generate_erasure_certificate(user_id: int, key_version: str = "v1") -> dict:
 
 def verify_erasure_certificate(user_id: int, timestamp: str, hsm_signature: str, key_version: str = "v1") -> bool:
     """Verify an erasure certificate signature against the active or historic rolling PKI keys."""
-    master_key = os.getenv("AEGIS_MASTER_KEY", "default-aegis-sovereign-master-key-32-chars-long!")
+    settings = get_settings()
+    master_key = settings.aegis_master_key
+    if not master_key:
+        raise ValueError("AEGIS_MASTER_KEY must be provided")
     msg = f"user_id:{user_id}|timestamp:{timestamp}|status:cryptographically_erased_via_gee"
     
     if key_version == "v1":

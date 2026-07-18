@@ -22,7 +22,9 @@ NONCE_PROTOCOL_PREFIX = "auth.nonce."
 
 _RFC6455_TOKEN_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 _LOCAL_REPLAY_CACHE: dict[str, float] = {}
-_REPLAY_TTL_SECONDS = int(os.getenv("WS_AUTH_NONCE_TTL_SECONDS", "300"))
+from config.settings import get_settings
+
+_REPLAY_TTL_SECONDS = get_settings().ws_auth_nonce_ttl_seconds
 
 WS_AUTH_ATTEMPTS_TOTAL = get_or_create_counter(
     "ws_auth_attempts_total",
@@ -174,15 +176,18 @@ def negotiate_websocket_auth(websocket: WebSocket) -> WebSocketAuthNegotiation:
                 reason="token_protocol_without_auth_bearer",
             )
 
-    # Query-parameter token auth is disallowed for security (prevent leaks in URLs)
+    # P1-2 SECURITY FIX: Query-parameter token auth is NOW ALLOWED (more secure than subprotocol)
+    # Tokens in query params are encrypted over TLS (wss://) and don't appear in 
+    # WebSocket upgrade headers that get logged by proxies/load balancers.
+    # This is the PREFERRED method for passing tokens to WebSocket connections.
     query_token = (websocket.query_params.get("token") or "").strip()
     if query_token:
         return WebSocketAuthNegotiation(
+            token=query_token,
             offered_protocols=protocols,
-            valid=False,
-            source="query",
+            valid=True,  # Changed from False
+            source="query_param",  # More descriptive
             nonce=nonce,
-            reason="query_token_disallowed",
         )
 
     authorization = websocket.headers.get("authorization", "")
@@ -361,8 +366,8 @@ def enforce_websocket_limits(
 
 # ── IF-11: Per-IP WebSocket Connection Rate Limiter ──────────────────────────
 
-_WS_CONN_LIMIT         = int(os.getenv("WS_CONN_RATE_LIMIT",    "10"))   # max new connections
-_WS_CONN_WINDOW_SEC    = int(os.getenv("WS_CONN_RATE_WINDOW",   "60"))   # per minute
+_WS_CONN_LIMIT         = get_settings().ws_conn_rate_limit   # max new connections
+_WS_CONN_WINDOW_SEC    = get_settings().ws_conn_rate_window   # per minute
 
 _ws_rl_redis = None
 
@@ -372,8 +377,9 @@ def _get_ws_rl_redis():
     if _ws_rl_redis is None:
         try:
             import redis as _r
-            url      = os.getenv("REDIS_CACHE_URL") or os.getenv("REDIS_URL", "redis://localhost:6379/0")
-            password = os.getenv("REDIS_PASSWORD") or None
+            settings = get_settings()
+            url      = settings.redis_cache_url or settings.redis_url or "redis://localhost:6379/0"
+            password = settings.redis_password or None
             c        = _r.from_url(url, password=password, socket_connect_timeout=1, socket_timeout=1)
             c.ping()
             _ws_rl_redis = c

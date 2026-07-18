@@ -7,8 +7,13 @@ import time
 from typing import Tuple
 from fastapi import HTTPException, Request
 
-_TOOL_KEY = os.getenv("TOOL_SIGNING_KEY") or os.getenv("SECRET_KEY") or "dev-tool-key"
-_TIMESTAMP_TOLERANCE = int(os.getenv("TOOL_SIG_TOL_SECONDS", "120"))
+from config.settings import get_settings
+
+settings = get_settings()
+_TOOL_KEY = settings.tool_signing_key or settings.secret_key or ("dev-tool-key" if settings.is_development else "")
+if not _TOOL_KEY:
+    raise ValueError("Tool signing key is required but missing.")
+_TIMESTAMP_TOLERANCE = settings.tool_sig_tol_seconds
 
 
 def _now_ts() -> int:

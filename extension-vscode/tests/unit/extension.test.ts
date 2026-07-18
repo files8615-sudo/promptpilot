@@ -32,8 +32,10 @@ const eventClientMock = vi.hoisted(() => ({
   eventClient: {
     setContext: vi.fn(),
     on: vi.fn(),
-    connect: vi.fn(),
-    reconnect: vi.fn(),
+    onAny: vi.fn(() => () => undefined),   // returns a dispose fn
+    clearHandlers: vi.fn(),
+    connect: vi.fn().mockResolvedValue(undefined),
+    reconnect: vi.fn().mockResolvedValue(undefined),
     disconnect: vi.fn(),
   },
 }));
@@ -76,6 +78,10 @@ function resetState(): void {
 describe('extension activation', () => {
   beforeEach(() => {
     resetState();
+    // Re-apply after global mockReset (vitest.config mockReset:true strips implementations)
+    eventClientMock.eventClient.connect.mockResolvedValue(undefined);
+    eventClientMock.eventClient.reconnect.mockResolvedValue(undefined);
+    eventClientMock.eventClient.onAny.mockReturnValue(() => undefined);
   });
 
   it('restores a stored token from SecretStorage on activate', async () => {

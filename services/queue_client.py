@@ -9,7 +9,9 @@ from typing import Iterable, Optional
 from shared_state import get_queue_redis_client, redis_call
 
 
-LEASE_TTL_SECONDS = int(os.getenv("V2_QUEUE_LEASE_TTL_SECONDS", "120"))
+from config.settings import get_settings
+
+LEASE_TTL_SECONDS = get_settings().v2_queue_lease_ttl_seconds
 
 
 def inflight_queue_key(queue_key: str) -> str:

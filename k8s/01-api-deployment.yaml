@@ -229,7 +229,7 @@ spec:
     protocol: TCP
   sessionAffinity: None
 ---
-apiVersion: autoscaling.k8s.io/v2
+apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: api-hpa

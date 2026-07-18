@@ -10,7 +10,9 @@ from shared_state import get_queue_redis_client, redis_call
 
 QueueName = Literal["fast", "heavy", "optimization"]
 
-QUEUE_PARTITIONS = max(1, int(os.getenv("V2_QUEUE_PARTITIONS", "4")))
+from config.settings import get_settings
+
+QUEUE_PARTITIONS = max(1, get_settings().v2_queue_partitions)
 
 
 def _lane_queue_keys(queue_name: QueueName) -> list[str]:
@@ -23,10 +25,10 @@ QUEUE_KEYS: dict[QueueName, list[str]] = {
     "optimization": _lane_queue_keys("optimization"),
 }
 
-QUEUE_MAX_DEPTH = int(os.getenv("V2_QUEUE_MAX_DEPTH", "500"))
-QUEUE_SOFT_DEPTH = int(os.getenv("V2_QUEUE_SOFT_DEPTH", "350"))
-WORKER_P95_HIGH_MS = int(os.getenv("V2_WORKER_P95_HIGH_MS", "4000"))
-QUEUE_WAIT_HIGH_MS = int(os.getenv("V2_QUEUE_WAIT_HIGH_MS", "1500"))
+QUEUE_MAX_DEPTH = get_settings().v2_queue_max_depth
+QUEUE_SOFT_DEPTH = get_settings().v2_queue_soft_depth
+WORKER_P95_HIGH_MS = get_settings().v2_worker_p95_high_ms
+QUEUE_WAIT_HIGH_MS = get_settings().v2_queue_wait_high_ms
 
 
 class QueueOverloadedError(RuntimeError):

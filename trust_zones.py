@@ -59,8 +59,10 @@ _PUBLIC_EXACT: Set[str] = {
     "/auth/oauth/authorize", "/auth/oauth/callback",
 }
 
+from config.settings import get_settings
+
 # Optional: IP allowlist for ADMIN zone (comma-separated CIDRs in env)
-_ADMIN_CIDR_ENV = os.getenv("ADMIN_IP_ALLOWLIST", "")
+_ADMIN_CIDR_ENV = get_settings().admin_ip_allowlist
 _ADMIN_NETWORKS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
 for _cidr in _ADMIN_CIDR_ENV.split(","):
     _cidr = _cidr.strip()

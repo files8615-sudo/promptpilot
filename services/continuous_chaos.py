@@ -42,11 +42,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ──────────────────────────────────────────────
-CHAOS_CONTINUOUS_ENABLED = os.getenv("CHAOS_CONTINUOUS_ENABLED", "0") == "1"
-CHAOS_INTERVAL_SEC = int(os.getenv("CHAOS_INTERVAL_SEC", "600"))            # every 10 min
-CHAOS_SCENARIO_TIMEOUT = float(os.getenv("CHAOS_SCENARIO_TIMEOUT", "10.0")) # max 10s per scenario
-MAX_CONSECUTIVE_FAILURES = int(os.getenv("CHAOS_MAX_FAILURES", "3"))
+from config.settings import get_settings
+
+settings = get_settings()
+CHAOS_CONTINUOUS_ENABLED = settings.chaos_continuous_enabled
+CHAOS_INTERVAL_SEC = settings.chaos_interval_sec
+CHAOS_SCENARIO_TIMEOUT = settings.chaos_scenario_timeout
+MAX_CONSECUTIVE_FAILURES = settings.chaos_max_failures
 MAX_REPORT_HISTORY = 200
 
 

@@ -31,15 +31,25 @@ try:
 except ImportError:
     _HVAC_AVAILABLE = False
 
-_VAULT_ADDR = os.getenv("VAULT_ADDR", "")
-_VAULT_ROLE = os.getenv("VAULT_ROLE", "prompt-api")
-_VAULT_DB_ROLE = os.getenv("VAULT_DB_ROLE", "api-role")
-_VAULT_KV_PATH = os.getenv("VAULT_KV_PATH", "secret/data/prompt-intel/production")
+from config.settings import get_settings
+
+def _get_vault_addr() -> str:
+    return get_settings().vault_addr
+
+def _get_vault_role() -> str:
+    return get_settings().vault_role
+
+def _get_vault_db_role() -> str:
+    return get_settings().vault_db_role
+
+def _get_vault_kv_path() -> str:
+    return get_settings().vault_kv_path
+
 _K8S_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 
 
 def _is_vault_available() -> bool:
-    return _HVAC_AVAILABLE and bool(_VAULT_ADDR)
+    return _HVAC_AVAILABLE and bool(_get_vault_addr())
 
 
 def _build_vault_client() -> "hvac.Client | None":
@@ -47,14 +57,15 @@ def _build_vault_client() -> "hvac.Client | None":
     if not _is_vault_available():
         return None
     try:
-        client = hvac.Client(url=_VAULT_ADDR, verify=True)
+        settings = get_settings()
+        client = hvac.Client(url=settings.vault_addr, verify=True)
         if os.path.exists(_K8S_TOKEN_PATH):
             with open(_K8S_TOKEN_PATH) as f:
                 jwt = f.read().strip()
-            client.auth.kubernetes.login(role=_VAULT_ROLE, jwt=jwt)
+            client.auth.kubernetes.login(role=settings.vault_role, jwt=jwt)
             logger.info("Vault: authenticated via Kubernetes service-account token")
-        elif os.getenv("VAULT_TOKEN"):
-            client.token = os.getenv("VAULT_TOKEN")
+        elif settings.vault_token:
+            client.token = settings.vault_token
             logger.info("Vault: using VAULT_TOKEN (dev/CI mode)")
         else:
             logger.warning("Vault: no auth method available -- falling back to env vars")
@@ -137,34 +148,29 @@ class SecureConfig:
         self._kv_ttl: float = 300.0   # Re-read KV every 5 minutes
 
         # Dynamic DB credential holder (only if Vault available)
-        pg_host = os.getenv("CLOUD_SQL_PRIVATE_IP", "localhost")
+        settings = get_settings()
+        pg_host = settings.cloud_sql_private_ip
         self._dyn_db: Optional[_DynamicDbCredential] = (
-            _DynamicDbCredential(self._vault, _VAULT_DB_ROLE)
+            _DynamicDbCredential(self._vault, _get_vault_db_role())
             if self._vault else None
         )
         self._pg_host = pg_host
 
         # Always-available fallbacks for non-Vault environments
-        self.database_url = os.getenv("DATABASE_URL", "")
-        self.supabase_url = os.getenv("SUPABASE_URL", "")
+        self.database_url = settings.database_url
+        self.supabase_url = settings.supabase_url
         self.supabase_jwks_api_key = (
-            os.getenv("SUPABASE_JWKS_API_KEY")
-            or os.getenv("SUPABASE_ANON_KEY")
+            settings.supabase_jwks_api_key
+            or settings.supabase_anon_key
             or ""
         )
 
         # Rate limiting config (non-secret, env-only)
-        self.tenant_rate_limit_rps = float(os.getenv("TENANT_RATE_LIMIT_RPS", "1.0"))
-        self.tenant_rate_limit_burst = int(os.getenv("TENANT_RATE_LIMIT_BURST", "5"))
-        self.tenant_rate_limit_window_seconds = int(
-            os.getenv("TENANT_RATE_LIMIT_WINDOW_SECONDS", "60")
-        )
-        self.require_tenant_header = os.getenv(
-            "REQUIRE_TENANT_HEADER", "true"
-        ).lower() in ("1", "true", "yes")
-        self.platform_enforcement_severity = os.getenv(
-            "PLATFORM_ENFORCEMENT_SEVERITY", "survivability-first"
-        )
+        self.tenant_rate_limit_rps = float(settings.tenant_rate_limit_rps)
+        self.tenant_rate_limit_burst = int(settings.tenant_rate_limit_burst)
+        self.tenant_rate_limit_window_seconds = int(settings.tenant_rate_limit_window_seconds)
+        self.require_tenant_header = settings.require_tenant_header
+        self.platform_enforcement_severity = settings.platform_enforcement_severity
 
     # ── Public API ───────────────────────────────────────────────
 
@@ -185,7 +191,7 @@ class SecureConfig:
             self._maybe_refresh_kv()
             if key in self._kv_cache:
                 return str(self._kv_cache[key])
-        return os.getenv(key, default)
+        return getattr(get_settings(), key.lower(), default)
 
 
     # ── Internal helpers ─────────────────────────────────────────
@@ -258,9 +264,10 @@ def validate_startup_secrets() -> None:
     signing audit logs allows an attacker who recovers one context to
     compromise the other.
     """
-    secret_key = os.getenv("SECRET_KEY", "")
-    audit_key  = os.getenv("AUDIT_LOG_HMAC_SECRET", "")
-    env        = os.getenv("ENV", "development").lower()
+    from config.settings import get_settings
+    secret_key = get_settings().secret_key
+    audit_key  = get_settings().audit_log_hmac_secret
+    env        = get_settings().env
 
     errors: list[str] = []
 
@@ -284,9 +291,10 @@ def validate_startup_secrets() -> None:
             "Using the same key violates the key-separation principle (F-17)."
         )
 
+    settings = get_settings()
     # Payment gateway key validation (HIGH-8)
     # Razorpay: must be a live key in production; staging can use test keys
-    razorpay_key = os.getenv("RAZORPAY_KEY_ID", "").strip()
+    razorpay_key = settings.razorpay_key_id.strip()
     if not razorpay_key or razorpay_key in ("rzp_test_dummy", ""):
         errors.append(
             "RAZORPAY_KEY_ID is not set or is using the dummy/test placeholder. "
@@ -306,7 +314,7 @@ def validate_startup_secrets() -> None:
             )
 
     # Stripe: secret key must be set and not a test key in production; staging can use test keys
-    stripe_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    stripe_key = settings.stripe_secret_key.strip()
     if not stripe_key:
         errors.append(
             "STRIPE_SECRET_KEY is not set. "
@@ -326,7 +334,7 @@ def validate_startup_secrets() -> None:
             )
 
     # Sentry DSN validation
-    sentry_dsn = os.getenv("SENTRY_DSN", "").strip()
+    sentry_dsn = settings.sentry_dsn.strip()
     if env in ("production", "prod", "staging"):
         if not sentry_dsn:
             errors.append(

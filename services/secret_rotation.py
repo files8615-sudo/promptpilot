@@ -27,7 +27,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-ROTATION_GRACE_SEC = int(os.getenv("SECRET_ROTATION_GRACE_SECONDS", "900"))  # 15 min overlap
+from config.settings import get_settings
+
+ROTATION_GRACE_SEC = get_settings().secret_rotation_grace_seconds  # 15 min overlap
 
 _NS_SECRET     = "secrets:current:"
 _NS_OLD_SECRET = "secrets:previous:"
@@ -55,7 +57,7 @@ class SecretRotationService:
 
         Returns the new key.
         """
-        current = os.getenv("SECRET_KEY", "")
+        current = get_settings().secret_key
         new_key = new_key or secrets.token_hex(32)
 
         if not current:
@@ -88,7 +90,7 @@ class SecretRotationService:
         # Current key: env var OR Redis
         current = (
             await self._r.get(_NS_SECRET + "jwt")
-            or os.getenv("SECRET_KEY", "").encode()
+            or (get_settings().secret_key.encode() if get_settings().secret_key else b"")
         )
         if current:
             keys.append(current.decode() if isinstance(current, bytes) else current)

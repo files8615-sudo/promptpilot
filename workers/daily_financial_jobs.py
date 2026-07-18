@@ -21,16 +21,16 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
 
+from config.settings import get_settings
+
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-DATABASE_URL = os.environ["DATABASE_URL"]
-REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-SLACK_WEBHOOK_FINANCE = os.environ.get("SLACK_WEBHOOK_FINANCE", "")
-PAGERDUTY_KEY = os.environ.get("PAGERDUTY_ROUTING_KEY", "")
-RECONCILIATION_DRIFT_THRESHOLD_USD = float(
-    os.environ.get("RECONCILIATION_DRIFT_THRESHOLD_USD", "1.0")
-)
+DATABASE_URL = get_settings().database_url
+REDIS_URL = get_settings().redis_url
+SLACK_WEBHOOK_FINANCE = get_settings().slack_webhook_finance
+PAGERDUTY_KEY = get_settings().pagerduty_routing_key
+RECONCILIATION_DRIFT_THRESHOLD_USD = get_settings().reconciliation_drift_threshold_usd
 
 db_url = DATABASE_URL
 if db_url.startswith("postgresql://"):

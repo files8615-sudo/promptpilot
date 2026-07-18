@@ -3,12 +3,23 @@ import { getDisabledHosts, setDisabledHosts, getBooleanSetting, getForceUiRequir
 import { 
   createFloatingButton, createPanel, renderPartial, startThinkingAnimation, 
   showContextInvalidatedMessage, cleanupFloatingButton, cleanupPanel, 
-  renderQuotaExceeded, updateLevelBadge, renderSmartSuggestion, renderModeCompliance, renderExpertQualityMeter, renderDiagnostics
+  renderQuotaExceeded, updateLevelBadge, renderSmartSuggestion, renderModeCompliance, renderExpertQualityMeter, renderDiagnostics,
+  // New PromptPilot UI
+  createFloatingCard, cleanupFloatingCard, updateFloatingCardScore,
+  toggleScorePanel, cleanupScorePanel,
+  showPiiWarning, cleanupPiiWarning,
+  toggleCostPanel, cleanupCostPanel,
+  toggleRewritePanel, cleanupRewritePanel,
 } from "./ui";
 import { setupObservers } from "./observers";
 import { getSelectionText, getTargetInputElement, setInputValue } from "./utils";
 import { GLOBAL_TOGGLE_KEY, FEATURE_INLINE_TOGGLE_KEY, FEATURE_SUGGESTION_TOGGLE_KEY, SITE_TOGGLE_KEY, FORCE_UI_REQUIREMENTS_KEY } from "./config";
 import { onStorageChanged } from "../browser";
+import { scorePrompt } from "./scorer";
+import { estimateCost } from "./costing";
+import { detectSensitiveData, isDomainAllowed, allowDomain } from "./piiDetector";
+import { saveHistory } from "./history";
+import { trackOptimization, trackAccepted, trackDismissed, trackSession } from "./analytics";
 
 let cleanupObservers = null;
 let cleanupStorageListener = null;
@@ -54,7 +65,7 @@ async function toggleSiteEnabled() {
   const next = alreadyDisabled ? hosts.filter((item) => item !== host) : [...hosts, host];
   await setDisabledHosts(next);
   setSiteDisabled(!alreadyDisabled);
-  if (state.siteDisabled) { cleanupFloatingButton(); cleanupPanel(); }
+  if (state.siteDisabled) { cleanupFloatingButton(); cleanupPanel(); cleanupFloatingCard(); }
   return !state.siteDisabled;
 }
 
@@ -226,6 +237,104 @@ function handleSelectionChange() {
   createFloatingButton(rect, onOptimizeClick);
 }
 
+// ── Typing-triggered floating card ───────────────────────────────────────────
+
+let _scoreDebounce = null;
+let _lastScoredText = "";
+
+/**
+ * Called by observers onInput with the current prompt text.
+ * Debounced 350ms. Shows/updates the floating card with score.
+ */
+export function onPromptInput(text, inputEl) {
+  if (state.globalDisabled || state.siteDisabled) return;
+  if (!text || text.length < 10) { cleanupFloatingCard(); return; }
+
+  // Debounce scoring
+  if (_scoreDebounce) clearTimeout(_scoreDebounce);
+  _scoreDebounce = setTimeout(async () => {
+    if (text === _lastScoredText) return;
+    _lastScoredText = text;
+
+    const scoreResult = scorePrompt(text);
+    const costResult = estimateCost(text);
+    state.lastScoreResult = scoreResult;
+    state.lastCostResult = costResult;
+
+    const score = scoreResult?.overall ?? null;
+    const inputRect = inputEl?.getBoundingClientRect();
+    const cardPos = {
+      top:  (inputRect ? inputRect.top - 56 : 80),
+      left: (inputRect ? inputRect.left : 20),
+    };
+
+    if (state.floatingCard) {
+      updateFloatingCardScore(score);
+    } else {
+      createFloatingCard(cardPos, {
+        score,
+        onBetter:  () => triggerPresetRewrite(text, inputEl, "professional"),
+        onCheaper: () => triggerPresetRewrite(text, inputEl, "shorter"),
+        onFaster:  () => triggerPresetRewrite(text, inputEl, "shorter"),
+        onSafer:   () => triggerSaferRewrite(text, inputEl),
+        onScoreClick: () => toggleScorePanel(state.floatingCard, state.lastScoreResult),
+      });
+    }
+  }, 350);
+}
+
+function triggerPresetRewrite(text, inputEl, preset) {
+  // Use the existing API optimization pathway with a preset override
+  state.lastSelection = text;
+  state.activeInputEl = inputEl;
+  // Map preset → mode hint sent as part of selection context
+  state.pendingPreset = preset;
+  if (inputEl) {
+    const rect = inputEl.getBoundingClientRect();
+    state.anchorRect = rect;
+  }
+  onOptimizeClick();
+}
+
+function triggerSaferRewrite(text, inputEl) {
+  // Scan for PII first, then rewrite
+  const piiResult = detectSensitiveData(text);
+  if (piiResult.hasSensitive) {
+    showPiiWarning(piiResult, {
+      onCancel: () => {},
+      onIgnoreOnce: () => triggerPresetRewrite(text, inputEl, "professional"),
+      onAllowDomain: () => { allowDomain(window.location.hostname); triggerPresetRewrite(text, inputEl, "professional"); },
+    });
+  } else {
+    triggerPresetRewrite(text, inputEl, "professional");
+  }
+}
+
+// ── Submit PII intercept ──────────────────────────────────────────────────────
+
+/**
+ * Intercepts the form/keyboard submission, checks for PII, and shows a warning.
+ * Call this from observers before the native submit event propagates.
+ * Returns true to block submission, false to allow.
+ */
+export async function interceptSubmitForPii(text) {
+  if (!text || text.length < 5) return false;
+  const hostname = window.location.hostname;
+  const isAllowed = await isDomainAllowed(hostname);
+  if (isAllowed) return false;
+
+  const piiResult = detectSensitiveData(text);
+  if (!piiResult.hasSensitive) return false;
+
+  return new Promise((resolve) => {
+    showPiiWarning(piiResult, {
+      onCancel:      () => resolve(true),   // block
+      onIgnoreOnce:  () => resolve(false),  // allow this time
+      onAllowDomain: () => { allowDomain(hostname); resolve(false); },
+    });
+  });
+}
+
 function optimizeCurrentSelectionFromShortcut() {
   if (state.extensionContextInvalidated) return showContextInvalidatedMessage();
   if (state.globalDisabled || state.siteDisabled || state.featureInlineDisabled) return;
@@ -240,8 +349,13 @@ function optimizeCurrentSelectionFromShortcut() {
 cleanupObservers = setupObservers({
   onSelectionChange: handleSelectionChange,
   onOptimizeShortcut: optimizeCurrentSelectionFromShortcut,
-  cancelActiveStream
+  cancelActiveStream,
+  onPromptInput,
+  interceptSubmitForPii,
 });
+
+// Track session start
+try { trackSession(); } catch { /* non-critical */ }
 
 // Listen for shortcut trigger from background.js commands API
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {

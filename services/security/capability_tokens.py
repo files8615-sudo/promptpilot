@@ -9,8 +9,14 @@ from jwt import PyJWTError as JWTError
 DEFAULT_ALG = "HS256"
 
 
+from config.settings import get_settings
+
 def _signing_key() -> str:
-    return os.getenv("CAPABILITY_SIGNING_KEY") or os.getenv("SECRET_KEY") or "dev-secret"
+    settings = get_settings()
+    key = settings.capability_signing_key or settings.secret_key or ("dev-secret" if settings.is_development else "")
+    if not key:
+        raise ValueError("Capability signing key is required but missing.")
+    return key
 
 
 def issue_capability_token(tenant_id: str, subject: str, caps: List[str], expires_in: int = 300) -> str:

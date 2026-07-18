@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from config.settings import get_settings
 import os
 import threading
 import time
@@ -25,11 +26,11 @@ _shared_http_client: httpx.AsyncClient | None = None
 _semaphore_lock = threading.Lock()
 _loop_provider_semaphores: dict[int, dict[str, asyncio.Semaphore]] = {}
 _PROVIDER_CONCURRENCY = {
-    "openai": int(os.getenv("OPENAI_CONCURRENCY", "8")),
-    "claude": int(os.getenv("CLAUDE_CONCURRENCY", "6")),
-    "anthropic": int(os.getenv("CLAUDE_CONCURRENCY", "6")),
-    "groq": int(os.getenv("GROQ_CONCURRENCY", "16")),
-    "gemini": int(os.getenv("GEMINI_CONCURRENCY", "6")),
+    "openai": get_settings().llm_openai_concurrency,
+    "claude": get_settings().claude_concurrency,
+    "anthropic": get_settings().claude_concurrency,
+    "groq": get_settings().llm_groq_concurrency,
+    "gemini": get_settings().gemini_concurrency,
 }
 
 
@@ -40,8 +41,8 @@ def _get_shared_http_client() -> httpx.AsyncClient:
         _shared_http_client = GovernedHTTPClientFactory.create_async_client(
             timeout=httpx.Timeout(30.0, connect=5.0),
             limits=httpx.Limits(
-                max_connections=int(os.getenv("MODEL_GATEWAY_MAX_CONNECTIONS", "100")),
-                max_keepalive_connections=int(os.getenv("MODEL_GATEWAY_MAX_KEEPALIVE", "20")),
+                max_connections=100,
+                max_keepalive_connections=20,
                 keepalive_expiry=30.0,
             ),
             follow_redirects=False,
@@ -205,21 +206,21 @@ class ModelGateway:
             follow_redirects=False,
         )
 
-        openai_key = os.getenv("OPENAI_API_KEY", "")
+        openai_key = get_settings().openai_api_key
         self.openai_client = (
             AsyncOpenAI(api_key=openai_key, http_client=secure_client)
             if openai_key and not openai_key.startswith("your_") and not openai_key.startswith("ROTATED") and len(openai_key) > 20
             else None
         )
 
-        groq_key = os.getenv("GROQ_API_KEY", "")
+        groq_key = get_settings().groq_api_key
         self.groq_client = (
             AsyncGroq(api_key=groq_key, http_client=secure_client)
             if groq_key and not groq_key.startswith("your_") and not groq_key.startswith("ROTATED") and len(groq_key) > 20
             else None
         )
 
-        anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+        anthropic_key = get_settings().anthropic_api_key
         self.anthropic_api_key = (
             anthropic_key
             if anthropic_key and not anthropic_key.startswith("your_") and not anthropic_key.startswith("ROTATED") and len(anthropic_key) > 20
@@ -434,7 +435,8 @@ class ModelGateway:
         # Enforce global concurrent request ceiling
         from services.redis_client_wrapper import get_redis_wrapper
         wrapper = get_redis_wrapper()
-        global_ceiling = int(os.getenv("GLOBAL_REQUEST_CEILING", "100"))
+        from config.settings import get_settings
+        global_ceiling = get_settings().global_request_ceiling
         
         redis_available = wrapper.health.is_available
         r = redis_available and wrapper.get_raw_client()
@@ -717,7 +719,7 @@ class ModelGateway:
             "anthropic": self.anthropic_api_key is not None,
             "claude": self.anthropic_api_key is not None,
             "groq": self.groq_client is not None,
-            "gemini": os.getenv("GEMINI_API_KEY") is not None,
+            "gemini": get_settings().gemini_api_key is not None,
         }
 
     def _build_attempt_plan(self, request: ModelGatewayRequest) -> list[tuple[str, str]]:
@@ -759,13 +761,13 @@ class ModelGateway:
     def _default_model_for_provider(self, provider: str) -> str:
         prov = self._canonical_provider_name(provider)
         if prov == "openai":
-            return os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+            return get_settings().openai_model
         if prov == "anthropic":
-            return os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+            return get_settings().anthropic_model
         if prov == "groq":
-            return os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+            return get_settings().groq_model
         if prov == "gemini":
-            return os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+            return get_settings().gemini_model
         return ""
 
     def _is_provider_available(self, provider: str, api_keys: Optional[dict[str, str]] = None) -> bool:
@@ -784,7 +786,7 @@ class ModelGateway:
         if prov == "groq":
             return self.groq_client is not None
         if prov == "gemini":
-            return os.getenv("GEMINI_API_KEY") is not None
+            return get_settings().gemini_api_key is not None
         return False
 
     async def _call_single(
@@ -1119,7 +1121,7 @@ class ModelGateway:
         api_key: Optional[str] = None,
         trace_id: Optional[str] = None,
     ) -> ModelGatewayResponse:
-        effective_key = api_key or os.getenv("GEMINI_API_KEY", "")
+        effective_key = api_key or get_settings().gemini_api_key
         if not effective_key:
             raise ProviderUnavailableError("Gemini client not configured.", provider="gemini", model=model)
 

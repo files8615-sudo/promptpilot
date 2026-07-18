@@ -26,10 +26,13 @@ _IS_LINUX = platform.system() == "Linux"
 if _IS_LINUX:
     import resource  # type: ignore  # Linux only
 
-_EXEC_TIMEOUT_S = int(os.getenv("TOOL_EXEC_TIMEOUT_S", "30"))
-_MAX_MEM_MB     = int(os.getenv("TOOL_MAX_MEM_MB", "256"))
-_MAX_OUTPUT_B   = int(os.getenv("TOOL_MAX_OUTPUT_BYTES", str(10 * 1024 * 1024)))  # 10 MB
-_MAX_FDS        = int(os.getenv("TOOL_MAX_FDS", "100"))
+from config.settings import get_settings
+
+settings = get_settings()
+_EXEC_TIMEOUT_S = settings.tool_exec_timeout_s
+_MAX_MEM_MB     = settings.tool_max_mem_mb
+_MAX_OUTPUT_B   = settings.tool_max_output_bytes
+_MAX_FDS        = settings.tool_max_fds
 
 # Executor scripts location (relative to project root)
 _EXECUTOR_DIR = os.path.join(

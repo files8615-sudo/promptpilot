@@ -15,10 +15,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import os
 import time
 from decimal import Decimal
 from typing import Optional
+
+from config.settings import get_settings
 
 from services.payments.gateway_interface import (
     GatewayHealthStatus, GatewayOrder, GatewayPaymentResult,
@@ -28,10 +29,13 @@ from services.payments.gateway_interface import (
 
 logger = logging.getLogger(__name__)
 
-RAZORPAY_KEY_ID     = os.getenv("RAZORPAY_KEY_ID", "")
-RAZORPAY_KEY_SECRET = os.getenv("RAZORPAY_KEY_SECRET", "")
-RAZORPAY_WEBHOOK_SECRET      = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
-RAZORPAY_WEBHOOK_SECRET_PREV = os.getenv("RAZORPAY_WEBHOOK_SECRET_PREV", "")
+# SECURITY FIX: Migrate from os.getenv() to centralized Settings object
+_settings = get_settings()
+
+RAZORPAY_KEY_ID     = _settings.razorpay_key_id
+RAZORPAY_KEY_SECRET = _settings.razorpay_key_secret
+RAZORPAY_WEBHOOK_SECRET      = _settings.razorpay_webhook_secret
+RAZORPAY_WEBHOOK_SECRET_PREV = _settings.get_env("RAZORPAY_WEBHOOK_SECRET_PREV", "")
 
 # UPI deep-link base URIs
 UPI_APPS = {

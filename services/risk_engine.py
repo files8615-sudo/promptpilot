@@ -32,11 +32,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Thresholds (override via env) ─────────────────────────────────────────
-THRESH_THROTTLE         = int(os.getenv("RISK_THRESH_THROTTLE", "40"))
-THRESH_CAPTCHA          = int(os.getenv("RISK_THRESH_CAPTCHA", "60"))
-THRESH_DISABLE_STREAM   = int(os.getenv("RISK_THRESH_DISABLE_STREAM", "80"))
-THRESH_DISABLE_ACCOUNT  = int(os.getenv("RISK_THRESH_DISABLE", "95"))
+from config.settings import get_settings
+
+settings = get_settings()
+THRESH_THROTTLE         = settings.risk_thresh_throttle
+THRESH_CAPTCHA          = settings.risk_thresh_captcha
+THRESH_DISABLE_STREAM   = settings.risk_thresh_disable_stream
+THRESH_DISABLE_ACCOUNT  = settings.risk_thresh_disable
 
 ACTION_ALLOW            = "allow"
 ACTION_THROTTLE         = "throttle"
@@ -100,7 +102,7 @@ class RiskEngine:
             factors.append("ip_suspicious")
 
         # ── Signal 2: Token velocity (0–20 pts) ──────────────────
-        token_limit = int(os.getenv("RISK_TOKEN_VELOCITY_LIMIT", "50000"))
+        token_limit = get_settings().risk_token_velocity_limit
         if ctx.token_velocity > token_limit * 3:
             score += 20
             factors.append(f"token_velocity_critical:{ctx.token_velocity}")
@@ -109,7 +111,7 @@ class RiskEngine:
             factors.append(f"token_velocity_high:{ctx.token_velocity}")
 
         # ── Signal 3: Request spike (0–20 pts) ───────────────────
-        spike_limit = int(os.getenv("ABUSE_SPIKE_THRESHOLD", "50"))
+        spike_limit = get_settings().abuse_spike_threshold
         if ctx.hourly_requests > spike_limit * 4:
             score += 20
             factors.append(f"request_spike_critical:{ctx.hourly_requests}")

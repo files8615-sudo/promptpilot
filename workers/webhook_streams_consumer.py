@@ -1,4 +1,4 @@
-﻿"""
+"""
 workers/webhook_streams_consumer.py
 =====================================
 LT-11: Redis Streams-based webhook event consumer.
@@ -47,16 +47,17 @@ import socket
 import time
 from datetime import datetime, timezone
 from typing import Any
+from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 # ── Configuration ────────────────────────────────────────────────────────────
-_STREAM_KEY_BASE   = os.getenv("WEBHOOK_STREAM_KEY",          "webhooks:incoming")
-_CONSUMER_GROUP    = os.getenv("WEBHOOK_CONSUMER_GROUP",       "webhook-processors")
-_BLOCK_MS          = int(os.getenv("WEBHOOK_BLOCK_MS",         "5000"))
-_BATCH_SIZE        = int(os.getenv("WEBHOOK_BATCH_SIZE",       "10"))
-_MAX_RETRIES       = int(os.getenv("WEBHOOK_MAX_RETRIES",      "5"))
-_CLAIM_IDLE_MS     = int(os.getenv("WEBHOOK_RETRY_CLAIM_IDLE_MS", "30000"))
+_STREAM_KEY_BASE   = get_settings().webhook_stream_key
+_CONSUMER_GROUP    = get_settings().webhook_consumer_group
+_BLOCK_MS          = get_settings().webhook_block_ms
+_BATCH_SIZE        = get_settings().webhook_batch_size
+_MAX_RETRIES       = get_settings().webhook_max_retries
+_CLAIM_IDLE_MS     = get_settings().webhook_retry_claim_idle_ms
 
 _CONSUMER_NAME = f"worker-{socket.gethostname()}-{os.getpid()}"
 _SUPPORTED_PROVIDERS = ("stripe", "razorpay")
@@ -67,8 +68,9 @@ _SUPPORTED_PROVIDERS = ("stripe", "razorpay")
 def _get_redis():
     """Return a redis-py client for stream operations."""
     import redis as _r
-    url      = os.getenv("REDIS_QUEUE_URL") or os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    password = os.getenv("REDIS_PASSWORD") or None
+    settings = get_settings()
+    url      = settings.redis_queue_url or settings.redis_url
+    password = settings.redis_password or None
     return _r.from_url(url, password=password, socket_timeout=10, socket_connect_timeout=5)
 
 

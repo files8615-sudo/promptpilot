@@ -31,14 +31,16 @@ from services.trust_assurance import build_trust_assurance
 from services.workflow_roi import build_pipeline_roi_audit
 from services.cost_ledger_service import CostLedgerEntry, CostLedgerService, estimated_evaluation_cost_usd
 
+from config.settings import get_settings
+
 logger = logging.getLogger(__name__)
 
-WORKER_CONCURRENCY = int(os.getenv("V2_WORKER_CONCURRENCY", "8"))
-WORKER_TIMEOUT_SECONDS = float(os.getenv("V2_WORKER_TIMEOUT_SECONDS", os.getenv("AGENT_RUN_TIMEOUT_SECONDS", "20")))
-WORKER_QUEUE_BUFFER = int(os.getenv("V2_WORKER_BUFFER", "256"))
-WORKER_MAX_RETRIES = int(os.getenv("V2_WORKER_MAX_RETRIES", "2"))
-LEASE_HEARTBEAT_SECONDS = float(os.getenv("V2_QUEUE_LEASE_HEARTBEAT_SECONDS", "20"))
-INFLIGHT_RECOVERY_INTERVAL_SECONDS = float(os.getenv("V2_INFLIGHT_RECOVERY_INTERVAL_SECONDS", "30"))
+WORKER_CONCURRENCY = get_settings().v2_worker_concurrency
+WORKER_TIMEOUT_SECONDS = get_settings().v2_worker_timeout_seconds
+WORKER_QUEUE_BUFFER = get_settings().v2_worker_buffer
+WORKER_MAX_RETRIES = get_settings().v2_worker_max_retries
+LEASE_HEARTBEAT_SECONDS = get_settings().v2_queue_lease_heartbeat_seconds
+INFLIGHT_RECOVERY_INTERVAL_SECONDS = get_settings().v2_inflight_recovery_interval_seconds
 
 _pipeline_service = PromptPipelineService()
 
@@ -394,7 +396,7 @@ async def process_v2_job(job_payload: dict) -> dict[str, Any]:
         emitted_stream = True
 
         best_prompt = result_payload.get("best_prompt") or ""
-        chunk_size = int(os.getenv("V2_STREAM_CHUNK_SIZE", "200"))
+        chunk_size = get_settings().v2_stream_chunk_size
         seq = 0
         for start in range(0, len(best_prompt), chunk_size):
             if await is_job_cancellation_requested(job_id, org_id):

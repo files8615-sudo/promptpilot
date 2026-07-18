@@ -19,14 +19,7 @@ class RedisPurpose(Enum):
     PUBSUB = "PUBSUB"
 
 
-_DEFAULT_URLS = {
-    RedisPurpose.QUEUE: os.getenv("REDIS_QUEUE_URL", os.getenv("REDIS_URL", "redis://localhost:6379/0")),
-    RedisPurpose.RATELIMIT: os.getenv("REDIS_RATELIMIT_URL", os.getenv("REDIS_URL", "redis://localhost:6379/1")),
-    RedisPurpose.CACHE: os.getenv("REDIS_CACHE_URL", os.getenv("REDIS_URL", "redis://localhost:6379/2")),
-    RedisPurpose.SESSION: os.getenv("REDIS_SESSION_URL", os.getenv("REDIS_URL", "redis://localhost:6379/3")),
-    RedisPurpose.EVENTS: os.getenv("REDIS_EVENTS_URL", os.getenv("REDIS_URL", "redis://localhost:6379/4")),
-    RedisPurpose.PUBSUB: os.getenv("REDIS_PUBSUB_URL", os.getenv("REDIS_URL", "redis://localhost:6379/5")),
-}
+from config.settings import get_settings
 
 
 _clients: Dict[RedisPurpose, aioredis.Redis] = {}
@@ -53,7 +46,17 @@ def get_redis_client(purpose: RedisPurpose) -> Optional[aioredis.Redis]:
     if purpose in _clients:
         return _clients[purpose]
 
-    url = _DEFAULT_URLS.get(purpose)
+    settings = get_settings()
+    redis_url = settings.redis_url or "redis://localhost:6379/0"
+    urls = {
+        RedisPurpose.QUEUE: settings.redis_queue_url or redis_url,
+        RedisPurpose.RATELIMIT: settings.redis_ratelimit_url or redis_url,
+        RedisPurpose.CACHE: settings.redis_cache_url or redis_url,
+        RedisPurpose.SESSION: settings.redis_session_url or redis_url,
+        RedisPurpose.EVENTS: settings.redis_events_url or redis_url,
+        RedisPurpose.PUBSUB: settings.redis_pubsub_url or redis_url,
+    }
+    url = urls.get(purpose)
     if not url:
         return None
 

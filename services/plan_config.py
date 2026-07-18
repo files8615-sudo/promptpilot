@@ -54,7 +54,8 @@ PLAN_ORDER: tuple[str, ...] = (FREE, STARTER, PRO, TEAM, BUSINESS, ENTERPRISE)
 BILLABLE_PLAN_ORDER: tuple[str, ...] = (STARTER, PRO, TEAM, BUSINESS, ENTERPRISE)
 
 # Monthly BYOK request cap for Free plan (configurable without redeploy).
-BYOK_FREE_MONTHLY_LIMIT: int = int(_os.getenv("BYOK_FREE_MONTHLY_LIMIT", "50"))
+from config.settings import get_settings
+BYOK_FREE_MONTHLY_LIMIT: int = get_settings().byok_free_monthly_limit
 
 # Legacy alias mapping — "business" now maps to BUSINESS not TEAM
 PLAN_ALIASES: dict[str, str] = {
@@ -409,7 +410,7 @@ COST_CEILINGS: dict[str, CostCeilings] = {
 
 # ── Pricing (INR-first, USD derived at ₹83/USD) ───────────────────────────────
 # INR_TO_USD_RATE env var overrides the default conversion rate.
-_INR_TO_USD = float(_os.getenv("INR_TO_USD_RATE", "83.0"))
+_INR_TO_USD = get_settings().inr_to_usd_rate
 
 
 @dataclass(frozen=True)

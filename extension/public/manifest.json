@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Prompt Intelligence Copilot",
-  "description": "Optimize prompts on supported AI chat sites. Connects to your Prompt Intelligence API.",
-  "version": "0.2.0",
+  "name": "PromptPilot — AI Prompt Copilot",
+  "description": "Premium AI copilot for ChatGPT, Claude, Gemini, Grok, Perplexity, DeepSeek & OpenRouter. Score, rewrite, detect PII, and optimize every prompt.",
+  "version": "1.0.0",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -10,7 +10,7 @@
     "128": "icons/icon-128.png"
   },
   "action": {
-    "default_title": "Prompt Intelligence",
+    "default_title": "PromptPilot",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon-16.png",
@@ -26,10 +26,17 @@
         "default": "Alt+Shift+O",
         "mac": "Alt+Shift+O"
       },
-      "description": "Optimize the selected text"
+      "description": "Optimize the selected text with PromptPilot"
+    },
+    "toggle-floating-card": {
+      "suggested_key": {
+        "default": "Alt+Shift+P",
+        "mac": "Alt+Shift+P"
+      },
+      "description": "Toggle PromptPilot floating card"
     }
   },
-  "permissions": ["storage", "alarms"],
+  "permissions": ["storage", "alarms", "clipboardWrite"],
   "host_permissions": [
     "https://tacxcngpqwlwncqwyjhh.supabase.co/*",
     "https://chatgpt.com/*",
@@ -37,8 +44,13 @@
     "https://gemini.google.com/*",
     "https://copilot.microsoft.com/*",
     "https://perplexity.ai/*",
+    "https://www.perplexity.ai/*",
     "https://poe.com/*",
-    "https://character.ai/*"
+    "https://character.ai/*",
+    "https://x.com/*",
+    "https://grok.com/*",
+    "https://chat.deepseek.com/*",
+    "https://openrouter.ai/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' https://*.supabase.co;"
@@ -56,7 +68,11 @@
         "https://perplexity.ai/*",
         "https://www.perplexity.ai/*",
         "https://poe.com/*",
-        "https://character.ai/*"
+        "https://character.ai/*",
+        "https://x.com/*",
+        "https://grok.com/*",
+        "https://chat.deepseek.com/*",
+        "https://openrouter.ai/*"
       ],
       "js": ["content.js"],
       "css": ["content.css"],
@@ -77,7 +93,11 @@
         "https://perplexity.ai/*",
         "https://www.perplexity.ai/*",
         "https://poe.com/*",
-        "https://character.ai/*"
+        "https://character.ai/*",
+        "https://x.com/*",
+        "https://grok.com/*",
+        "https://chat.deepseek.com/*",
+        "https://openrouter.ai/*"
       ]
     }
   ]

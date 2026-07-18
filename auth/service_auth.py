@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+from config.settings import get_settings
 import os
 import time
 from typing import Optional
@@ -35,7 +36,7 @@ logger = logging.getLogger(__name__)
 # Configuration
 # ---------------------------------------------------------------------------
 
-_SHARED_SECRET = os.getenv("INTERNAL_SERVICE_HMAC_SECRET", "")
+_SHARED_SECRET = get_settings().internal_service_hmac_secret
 _MAX_CLOCK_SKEW_S = 30          # reject timestamps older/newer than 30 s
 _SERVICE_ID_HEADER = "X-Service-Id"
 _TIMESTAMP_HEADER  = "X-Request-Timestamp"

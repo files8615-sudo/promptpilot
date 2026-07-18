@@ -89,6 +89,48 @@ export interface PromptPattern {
   cacheHit: boolean;
 }
 
+// ─── Phase 1 Slices: ROI history, Efficiency Timeline, Task Success ───────────
+
+/** Lightweight per-request ROI summary persisted in the sliding window. */
+export interface PipelineROISummary {
+  traceId:          string;
+  ts:               number;
+  tokensBefore:     number;
+  tokensAfter:      number;
+  tokenReductionPct: number;
+  costBeforeUsd:    number;
+  costAfterUsd:     number;
+  costSavedUsd:     number;
+  grade:            string;   // e.g. 'A'
+  efficiencyScore:  number;   // 0–100
+  model:            string;
+}
+
+/** One data point for the AI Learning Timeline (persisted across sessions). */
+export interface EfficiencyHistoryEntry {
+  ts:    number;
+  score: number;   // 0–100
+  grade: string;   // 'A+' | 'A' | 'B' | 'C' | 'D' | 'F'
+}
+
+/** Task success signals captured after an AI send. */
+export interface TaskSuccessHistoryEntry {
+  traceId:        string;
+  ts:             number;
+  successPct:     number;   // 0–100
+  errorsCleared:  boolean;
+  testsPassed:    boolean | null;   // null = no tests found
+  buildSucceeded: boolean | null;   // null = no build detected
+  oneRequest:     boolean;
+  costSavedUsd:   number;
+  filesAnalyzed:  number;
+}
+
+// Maximum window sizes — prevents unbounded globalState growth
+const MAX_RECENT_RESULTS     = 30;
+const MAX_EFFICIENCY_HISTORY = 90;   // ~90 days
+const MAX_TASK_HISTORY       = 50;
+
 export interface ROIMetrics {
   /** Backend-authoritative: cost_saved_usd from roi_metrics */
   cost_saved_usd: number;
@@ -159,6 +201,19 @@ interface UniversalAIStore {
 
   apiBaseUrl: string;
   setApiBaseUrl: (url: string) => void;
+
+  // ─── Phase 1 Slices ──────────────────────────────────────────────────────
+  /** Sliding window of last 30 pipeline results for ROI Dashboard. */
+  recentResults: PipelineROISummary[];
+  addRecentResult: (r: PipelineROISummary) => void;
+
+  /** Rolling 90-day efficiency history for AI Learning Timeline. */
+  efficiencyHistory: EfficiencyHistoryEntry[];
+  addEfficiencyHistory: (e: EfficiencyHistoryEntry) => void;
+
+  /** Recent task success outcomes for Task Success Report. */
+  taskSuccessHistory: TaskSuccessHistoryEntry[];
+  addTaskSuccess: (t: TaskSuccessHistoryEntry) => void;
 
   // ─── ROI ENGINE ──────────────────────────────────────────────────────────
   currentROI: ROIMetrics | null;
@@ -235,6 +290,9 @@ const initialState = {
   currentROI: null,
   sessionStats: freshSession(),
   pricingModel: DEFAULT_PRICING_MODEL as PricingModelKey,
+  recentResults: [],
+  efficiencyHistory: [],
+  taskSuccessHistory: [],
 };
 
 export const useStore = create<UniversalAIStore>((set, get) => ({
@@ -242,6 +300,22 @@ export const useStore = create<UniversalAIStore>((set, get) => ({
 
   setJwtToken: (token) => set({ jwtToken: token, isAuthenticated: !!token }),
   setCurrentAnalysis: (analysis) => set({ currentAnalysis: analysis }),
+
+  // ── Phase 1 slice actions ─────────────────────────────────────────────────
+  addRecentResult: (r) =>
+    set((state) => ({
+      recentResults: [r, ...state.recentResults].slice(0, MAX_RECENT_RESULTS),
+    })),
+
+  addEfficiencyHistory: (e) =>
+    set((state) => ({
+      efficiencyHistory: [e, ...state.efficiencyHistory].slice(0, MAX_EFFICIENCY_HISTORY),
+    })),
+
+  addTaskSuccess: (t) =>
+    set((state) => ({
+      taskSuccessHistory: [t, ...state.taskSuccessHistory].slice(0, MAX_TASK_HISTORY),
+    })),
   setWorkspaceFiles: (files) => set({ workspaceFiles: files }),
 
   toggleFileSelection: (filePath) =>

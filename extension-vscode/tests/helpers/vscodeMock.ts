@@ -76,6 +76,17 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
     constructor(public readonly id: string) {}
   }
 
+  class ThemeColor {
+    constructor(public readonly id: string) {}
+  }
+
+  class Range {
+    constructor(
+      public readonly start: { line: number; character: number },
+      public readonly end:   { line: number; character: number },
+    ) {}
+  }
+
   const workspace = {
     get isTrusted(): boolean {
       return state.isTrusted;
@@ -103,6 +114,27 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
     onDidChangeConfiguration: (listener: (event: { affectsConfiguration: (section: string) => boolean }) => void) => {
       state.configChanges.push(listener);
       return { dispose: () => undefined };
+    },
+    onDidChangeTextDocument: () => ({ dispose: () => undefined }),
+    createFileSystemWatcher: () => ({
+      onDidCreate: () => ({ dispose: () => undefined }),
+      onDidChange: () => ({ dispose: () => undefined }),
+      onDidDelete: () => ({ dispose: () => undefined }),
+      dispose: () => undefined,
+    }),
+    openTextDocument: async (uriOrPath: unknown) => ({
+      getText: () => '',
+      uri: { fsPath: typeof uriOrPath === 'string' ? uriOrPath : (uriOrPath as { fsPath?: string })?.fsPath ?? '' },
+    }),
+    applyEdit: async () => true,
+    readFile: async () => new Uint8Array(),
+    fs: {
+      readFile: async () => new Uint8Array(),
+      writeFile: async () => undefined,
+      stat: async () => ({ type: 1, ctime: 0, mtime: 0, size: 0 }),
+      readDirectory: async () => [] as Array<[string, number]>,
+      createDirectory: async () => undefined,
+      delete: async () => undefined,
     },
   };
 
@@ -135,6 +167,36 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
       return items[0];
     },
     showInputBox: async () => state.showInputBoxValue,
+    showErrorMessage: async (message: string, ...items: string[]) => {
+      state.warningMessages.push({ message, items });
+      return items[0];
+    },
+    createOutputChannel: () => ({
+      appendLine: () => undefined,
+      append: () => undefined,
+      clear: () => undefined,
+      dispose: () => undefined,
+      show: () => undefined,
+    }),
+    createTextEditorDecorationType: () => ({
+      dispose: () => undefined,
+      key: 'mock-decoration',
+    }),
+    onDidChangeTextEditorSelection: () => ({ dispose: () => undefined }),
+    onDidChangeActiveTextEditor: () => ({ dispose: () => undefined }),
+    withProgress: async (_opts: unknown, task: (progress: unknown) => Promise<unknown>) =>
+      task({ report: () => undefined }),
+    setDecorations: () => undefined,
+    createWebviewPanel: () => ({
+      webview: { html: '', onDidReceiveMessage: () => ({ dispose: () => undefined }), postMessage: () => undefined, asWebviewUri: (u: unknown) => u },
+      onDidDispose: () => ({ dispose: () => undefined }),
+      reveal: () => undefined,
+      dispose: () => undefined,
+    }),
+    registerUriHandler: () => ({ dispose: () => undefined }),
+    tabGroups: { all: [], onDidChangeTabs: () => ({ dispose: () => undefined }) },
+    get activeTerminal() { return undefined; },
+    showMessage: async (_type: unknown, message: string, ...items: string[]) => items[0],
   };
 
   const commands = {
@@ -146,6 +208,7 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
       state.executedCommands.push({ id, args });
       return state.registeredCommands.get(id)?.(...args);
     },
+    getCommands: async () => [] as string[],
   };
 
   const languages = {
@@ -173,6 +236,31 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
     file: (fsPath: string) => ({ fsPath, toString: () => fsPath }),
   };
 
+  const env = {
+    isTelemetryEnabled: false,
+    onDidChangeTelemetryEnabled: () => ({ dispose: () => undefined }),
+  };
+
+  class EventEmitter<T> {
+    private _listeners: Array<(e: T) => any> = [];
+    get event() {
+      return (listener: (e: T) => any) => {
+        this._listeners.push(listener);
+        return {
+          dispose: () => {
+            this._listeners = this._listeners.filter((l) => l !== listener);
+          },
+        };
+      };
+    }
+    fire(data: T) {
+      this._listeners.forEach((l) => l(data));
+    }
+    dispose() {
+      this._listeners = [];
+    }
+  }
+
   return {
     workspace,
     window,
@@ -181,7 +269,33 @@ export function createVscodeMock(state: MockVscodeState): typeof import('vscode'
     chat,
     Uri,
     ThemeIcon,
-    StatusBarAlignment: { Right: 1 },
+    ThemeColor,
+    Range,
+    StatusBarAlignment: { Right: 1, Left: 2 },
+    env,
+    EventEmitter,
+    // ── Enums required at activation time ──────────────────────────────────
+    DecorationRangeBehavior: { OpenOpen: 0, ClosedClosed: 1, OpenClosed: 2, ClosedOpen: 3 },
+    DiagnosticSeverity:      { Error: 0, Warning: 1, Information: 2, Hint: 3 },
+    ConfigurationTarget:     { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
+    ProgressLocation:        { Notification: 15, Window: 10, SourceControl: 1 },
+    ViewColumn:              { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3 },
+    FileType:                { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },
+    Disposable: class {
+      constructor(private readonly _fn: () => unknown) {}
+      dispose() { this._fn(); }
+      static from(...d: Array<{ dispose(): unknown }>) { return new this(() => d.forEach(x => x.dispose())); }
+    },
+    extensions: {
+      getExtension: () => undefined,
+      all: [],
+      onDidChange: () => ({ dispose: () => undefined }),
+    },
+    tasks: {
+      registerTaskProvider: () => ({ dispose: () => undefined }),
+      fetchTasks: async () => [],
+      executeTask: async () => undefined,
+    },
   } as unknown as typeof import('vscode');
 }
 
@@ -205,7 +319,9 @@ export function createMockExtensionContext(options: MockExtensionContextOptions 
   }
 
   const context = {
-    extensionUri: { fsPath: 'c:/extension' },
+    extensionUri: { fsPath: 'c:/extension', toString: () => 'c:/extension' },
+    storageUri:       { fsPath: 'c:/extension/storage',       toString: () => 'c:/extension/storage' },
+    globalStorageUri: { fsPath: 'c:/extension/global-storage', toString: () => 'c:/extension/global-storage' },
     subscriptions: [],
     secrets: {
       get: async (key: string) => secretStore.get(key),
@@ -230,6 +346,7 @@ export function createMockExtensionContext(options: MockExtensionContextOptions 
 
 export function createMockWebviewView() {
   const listeners: Array<(message: unknown) => void | Promise<void>> = [];
+  const visibilityListeners: Array<() => void> = [];
   const webview = {
     cspSource: 'vscode-resource:',
     options: undefined as unknown,
@@ -250,11 +367,21 @@ export function createMockWebviewView() {
   return {
     view: {
       webview,
+      visible: true,
+      onDidChangeVisibility: (listener: () => void) => {
+        visibilityListeners.push(listener);
+        return { dispose: () => undefined };
+      },
     },
     state: mockState,
     fireMessage: async (message: unknown) => {
       for (const listener of listeners) {
         await listener(message);
+      }
+    },
+    fireVisibilityChange: () => {
+      for (const listener of visibilityListeners) {
+        listener();
       }
     },
   };

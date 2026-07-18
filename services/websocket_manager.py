@@ -27,13 +27,16 @@ from observability.sdk import get_tracer
 
 logger = logging.getLogger(__name__)
 
-MAX_BUFFER_PER_CLIENT = int(os.getenv("WS_CLIENT_BUFFER", "50"))
-SEND_TIMEOUT_SECS = float(os.getenv("WS_SEND_TIMEOUT", "2.0"))
-MAX_CONNECTIONS = int(os.getenv("WS_MAX_CONNECTIONS", "5000"))
+from config.settings import get_settings
+
+settings = get_settings()
+MAX_BUFFER_PER_CLIENT = settings.ws_client_buffer
+SEND_TIMEOUT_SECS = settings.ws_send_timeout
+MAX_CONNECTIONS = settings.ws_max_connections
 # WS re-auth: re-validate bearer token every N seconds.
 # Must be < ACCESS_TOKEN_TTL_SECONDS (default 900) so a revoked token is
 # evicted within one interval.  Default: 300 s (5 minutes).
-WS_REAUTH_INTERVAL_SECS = int(os.getenv("WS_REAUTH_INTERVAL_SECONDS", "300"))
+WS_REAUTH_INTERVAL_SECS = settings.ws_reauth_interval_seconds
 
 
 @dataclass
@@ -375,5 +378,5 @@ class RedisConnectionManager(BoundedWebSocketManager):
     pass
 
 
-redis_url = os.getenv("REDIS_URL", None)
+redis_url = settings.redis_url
 manager = get_ws_manager()

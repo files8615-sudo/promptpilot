@@ -76,7 +76,7 @@ export async function analyzePrompt(
   formData: Record<string, unknown>,
   authHeaders: Record<string, string> = {}
 ): Promise<ApiResult<ReturnType<typeof AnalysisResultSchema.parse>>> {
-  const result = await apiFetch<unknown>('/analyze-prompt', {
+  const result = await apiFetch<unknown>('/api/v1/analyze-prompt', {
     method: 'POST',
     headers: authHeaders,
     body: formData,
@@ -101,7 +101,7 @@ export async function analyzePrompt(
 export async function fetchUserPlan(
   authHeaders: Record<string, string> = {}
 ): Promise<ApiResult<ReturnType<typeof UserPlanSchema.parse>>> {
-  const result = await apiFetch<unknown>('/user/subscription', {
+  const result = await apiFetch<unknown>('/api/v1/user/subscription', {
     headers: authHeaders,
   });
 
@@ -129,7 +129,7 @@ export async function fetchUserPlan(
 export async function fetchAnalysisHistory(
   authHeaders: Record<string, string> = {}
 ) {
-  const result = await apiFetch<unknown>('/user/analyses', {
+  const result = await apiFetch<unknown>('/api/v1/user/analyses', {
     headers: authHeaders,
   });
 
@@ -164,7 +164,7 @@ export async function createABTest(
   payload: { name: string; variants: { name: string; prompt: string }[] },
   authHeaders: Record<string, string> = {}
 ): Promise<ApiResult<unknown>> {
-  return apiFetch('/ab-tests', {
+  return apiFetch('/api/v1/ab-tests', {
     method: 'POST',
     headers: authHeaders,
     body: payload,

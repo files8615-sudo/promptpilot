@@ -24,14 +24,15 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-_BROKER_SECRET = os.getenv("CAPABILITY_BROKER_SECRET", "")
+from config.settings import get_settings
+
+_BROKER_SECRET = get_settings().capability_broker_secret
 if not _BROKER_SECRET:
     import logging as _log
     _log.getLogger(__name__).critical(
-        "CAPABILITY_BROKER_SECRET is not set — attestation HMAC signatures are invalid. "
-        "Set this env var before deploying to production."
+        "CAPABILITY_BROKER_SECRET is not set — attestation HMAC signatures are invalid."
     )
-_REDIS_ATTEST_TTL = int(os.getenv("ATTEST_REDIS_TTL_SECONDS", str(86400)))  # 24h
+_REDIS_ATTEST_TTL = get_settings().attest_redis_ttl_seconds
 
 
 @dataclass

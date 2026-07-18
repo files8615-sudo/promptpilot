@@ -20,7 +20,13 @@ export const MODEL_HOST_PATTERNS = [
   "copilot.microsoft.com",
   "perplexity.ai",
   "poe.com",
-  "character.ai"
+  "character.ai",
+  // PromptPilot new sites
+  "grok.com",
+  "x.com",           // Grok is embedded on x.com
+  "deepseek.com",
+  "chat.deepseek.com",
+  "openrouter.ai",
 ];
 
 export const UI_REQUIREMENTS_HEADER = "UI Requirements:";

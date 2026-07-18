@@ -44,12 +44,15 @@ class RedisHealth(enum.Enum):
 
 # ── Configuration ──────────────────────────────────────────────
 
-HEALTH_WINDOW_SIZE = int(os.getenv("REDIS_HEALTH_WINDOW", "20"))
-DEGRADED_THRESHOLD = float(os.getenv("REDIS_DEGRADED_THRESHOLD", "0.50"))
-UNAVAILABLE_THRESHOLD = float(os.getenv("REDIS_UNAVAILABLE_THRESHOLD", "0.90"))
-SLOW_CALL_MS = float(os.getenv("REDIS_SLOW_CALL_MS", "100"))  # >100ms = slow
-HEALTH_PROBE_INTERVAL = float(os.getenv("REDIS_HEALTH_PROBE_INTERVAL", "5.0"))
-CALL_TIMEOUT = float(os.getenv("REDIS_CALL_TIMEOUT", "0.3"))
+from config.settings import get_settings
+
+settings = get_settings()
+HEALTH_WINDOW_SIZE = settings.redis_health_window
+DEGRADED_THRESHOLD = settings.redis_degraded_threshold
+UNAVAILABLE_THRESHOLD = settings.redis_unavailable_threshold
+SLOW_CALL_MS = settings.redis_slow_call_ms
+HEALTH_PROBE_INTERVAL = settings.redis_health_probe_interval
+CALL_TIMEOUT = settings.redis_call_timeout
 
 
 class RedisHealthTracker:

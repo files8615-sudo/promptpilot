@@ -8,6 +8,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
 from prompt_intelligence_engine.app.api.routes import router as prompt_router
+from prompt_intelligence_engine.app.api.pipeline import router as pipeline_router
 from prompt_intelligence_engine.app.bootstrap import build_container
 from prompt_intelligence_engine.app.core.config import get_config
 from prompt_intelligence_engine.app.core.errors import ApplicationError, ConfigurationError, NotFoundError, ProviderError
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     from middleware.budget import BudgetMiddleware as _BudgetMiddleware
     app.add_middleware(_BudgetMiddleware)
     app.include_router(prompt_router)
+    app.include_router(pipeline_router)
 
     @app.exception_handler(ApplicationError)
     async def application_error_handler(_: Request, exc: ApplicationError):

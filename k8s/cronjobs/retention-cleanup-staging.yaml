@@ -1,0 +1,79 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: retention-cleanup
+  namespace: staging
+  labels:
+    app: prompt-api
+    component: retention-worker
+    environment: staging
+spec:
+  # Run every 12 hours in staging (less frequent than production)
+  schedule: "0 */12 * * *"
+  
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  
+  jobTemplate:
+    metadata:
+      labels:
+        app: prompt-api
+        component: retention-worker
+        environment: staging
+    spec:
+      ttlSecondsAfterFinished: 3600
+      backoffLimit: 2
+      
+      template:
+        metadata:
+          labels:
+            app: prompt-api
+            component: retention-worker
+            environment: staging
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: prompt-api
+          
+          containers:
+          - name: retention-cleanup
+            image: gcr.io/promptintel/api:staging
+            imagePullPolicy: Always
+            
+            command:
+              - python
+              - -m
+              - workers.retention_cleanup_worker
+              - --once
+              - --dry-run  # Use dry-run in staging initially
+            
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: url
+            
+            - name: ENVELOPE_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: encryption-keys
+                  key: envelope-master-key
+                  optional: true
+            
+            - name: LOG_LEVEL
+              value: "DEBUG"  # More verbose in staging
+            
+            - name: BATCH_SIZE
+              value: "100"  # Smaller batches in staging
+            
+            - name: ENVIRONMENT
+              value: "staging"
+            
+            resources:
+              requests:
+                memory: "128Mi"
+                cpu: "50m"
+              limits:
+                memory: "256Mi"
+                cpu: "250m"

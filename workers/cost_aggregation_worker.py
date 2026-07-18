@@ -21,16 +21,18 @@ from sqlalchemy.orm import sessionmaker
 
 from services.cost_intelligence.cost_analytics_service import CostAnalyticsService
 
+from config.settings import get_settings
+
 log = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-DATABASE_URL = os.environ["DATABASE_URL"]
-REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-SLACK_WEBHOOK = os.environ.get("SLACK_WEBHOOK_COST", "")
-PAGERDUTY_KEY = os.environ.get("PAGERDUTY_ROUTING_KEY", "")
+DATABASE_URL = get_settings().database_url
+REDIS_URL = get_settings().redis_url
+SLACK_WEBHOOK = get_settings().slack_webhook_cost
+PAGERDUTY_KEY = get_settings().pagerduty_routing_key
 
-MARGIN_ALERT_THRESHOLD = float(os.environ.get("MARGIN_ALERT_THRESHOLD", "40.0"))
-BURN_RATE_ALERT_USD_HOUR = float(os.environ.get("BURN_RATE_ALERT_USD_HOUR", "100.0"))
+MARGIN_ALERT_THRESHOLD = get_settings().margin_alert_threshold
+BURN_RATE_ALERT_USD_HOUR = get_settings().burn_rate_alert_usd_hour
 
 engine = create_async_engine(DATABASE_URL, pool_size=5, max_overflow=10)
 AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)

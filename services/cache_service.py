@@ -12,9 +12,9 @@ logger = logging.getLogger(__name__)
 
 _local_prompt_cache = cachetools.LRUCache(maxsize=1000)
 
-ENABLE_APPROXIMATE_PROMPT_CACHE = os.getenv("ENABLE_APPROXIMATE_PROMPT_CACHE", "0").strip().lower() in {
-    "1", "true", "yes", "on",
-}
+from config.settings import get_settings
+
+ENABLE_APPROXIMATE_PROMPT_CACHE = get_settings().enable_approximate_prompt_cache
 
 def _get_redis():
     """Lazy-load redis_client to avoid circular imports at module level."""

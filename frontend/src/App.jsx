@@ -1,4 +1,4 @@
-﻿import { useEffect, useCallback, Suspense, lazy } from 'react';
+import { useEffect, useCallback, Suspense, lazy } from 'react';
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import MainLayout from './components/MainLayout';
@@ -36,6 +36,8 @@ const PrivacyPolicy = lazy(() => import('./components/legal/PrivacyPolicy'));
 const TermsOfService = lazy(() => import('./components/legal/TermsOfService'));
 const CookiePolicy = lazy(() => import('./components/legal/CookiePolicy'));
 const PrivacySettings = lazy(() => import('./components/PrivacySettings'));
+// PromptPilot Intelligence Dashboard
+const PromptPilotDashboard = lazy(() => import('./pages/intelligence/PromptPilotDashboard'));
 
 // â”€â”€ Suspense fallback â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const PageSpinner = () => (
@@ -112,7 +114,7 @@ const AppContent = () => {
     if (isAuthenticated) {
       // Use api.get() â€” always fetches a fresh Supabase session token,
       // avoids the stale in-memory token race on page load.
-      api.get('/user/analyses')
+      api.get('/api/v1/user/analyses')
         .then(({ data }) => {
           const analyses = Array.isArray(data)
             ? data
@@ -141,7 +143,7 @@ const AppContent = () => {
         })
         .catch((err) => console.error('History sync failed:', err));
 
-      api.get('/user/subscription')
+      api.get('/api/v1/user/subscription')
         .then(({ data }) => setUserPlan(data))
         .catch((err) => console.error('Subscription sync failed:', err));
     } else {
@@ -485,6 +487,16 @@ const AppContent = () => {
             element={
               <Suspense fallback={<PageSpinner />}>
                 <AnalyticsDashboard />
+              </Suspense>
+            }
+          />
+
+          {/* PromptPilot Intelligence Dashboard */}
+          <Route
+            path="intelligence"
+            element={
+              <Suspense fallback={<PageSpinner />}>
+                <PromptPilotDashboard />
               </Suspense>
             }
           />

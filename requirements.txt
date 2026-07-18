@@ -90,3 +90,4 @@ pytest-cov==7.1.0
 # ── Observability ─────────────────────────────────────────────────────────────
 opentelemetry-api==1.27.0
 opentelemetry-sdk==1.27.0
+pydantic-settings

@@ -92,9 +92,11 @@ class ExecutionPlan:
 
 
 # ── Triage Thresholds ──────────────────────────────────────────────────────
+from config.settings import get_settings
 
-UTILITY_CEILING   = float(os.getenv("TRIAGE_UTILITY_CEILING", "0.25"))
-REASONING_FLOOR   = float(os.getenv("TRIAGE_REASONING_FLOOR", "0.70"))
+settings = get_settings()
+UTILITY_CEILING   = settings.triage_utility_ceiling
+REASONING_FLOOR   = settings.triage_reasoning_floor
 
 
 # ── Triage Router ──────────────────────────────────────────────────────────

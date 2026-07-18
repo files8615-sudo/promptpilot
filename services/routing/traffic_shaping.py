@@ -35,9 +35,12 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 # ── Thresholds (environment-overridable) ──────────────────────────────────────
-CONCURRENCY_PRESSURE_PCT = float(os.getenv("QOS_CONCURRENCY_PRESSURE_PCT", "0.80"))
-GLOBAL_REQUEST_CEILING   = int(os.getenv("GLOBAL_REQUEST_CEILING", "100"))
-MARGIN_FLOOR_PCT         = float(os.getenv("ROUTING_MARGIN_FLOOR_PCT", "40")) / 100.0
+from config.settings import get_settings
+
+settings = get_settings()
+CONCURRENCY_PRESSURE_PCT = settings.qos_concurrency_pressure_pct
+GLOBAL_REQUEST_CEILING   = settings.global_request_ceiling
+MARGIN_FLOOR_PCT         = settings.routing_margin_floor_pct / 100.0
 
 
 class TrafficShapingLayer:

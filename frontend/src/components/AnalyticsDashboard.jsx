@@ -19,6 +19,7 @@ import {
 } from 'recharts';
 import { TrendingUp, Users, MessageSquare, Star, Activity, Shield, Download, FileJson, Zap, DollarSign, Cpu } from 'lucide-react';
 import ObservabilityDashboard from './ObservabilityDashboard';
+import RouterSavingsDashboard from './RouterSavingsDashboard';
 
 const AnalyticsDashboard = () => {
   const { getAuthHeaders, isAuthenticated, session } = useAuth();
@@ -188,6 +189,16 @@ const AnalyticsDashboard = () => {
           Overview
         </button>
         <button
+          onClick={() => setActiveTab('router')}
+          className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
+            activeTab === 'router'
+              ? 'border-cyan-500 text-cyan-400'
+              : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+          }`}
+        >
+          🚀 AI Router
+        </button>
+        <button
           onClick={() => setActiveTab('roi')}
           className={`py-4 px-6 text-sm font-medium border-b-2 transition-colors ${
             activeTab === 'roi'
@@ -320,6 +331,10 @@ const AnalyticsDashboard = () => {
 
           <ObservabilityDashboard />
         </>
+      ) : activeTab === 'router' ? (
+        <div className="space-y-0">
+          <RouterSavingsDashboard />
+        </div>
       ) : activeTab === 'roi' ? (
         <div className="space-y-6">
           <div className="flex items-center justify-between">

@@ -22,11 +22,13 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-# Cost floor to trigger automatic downgrade frequency increase
-MARGIN_AT_RISK_THRESHOLD = float(os.getenv("MARGIN_AT_RISK_PCT", "0.50"))  # < 50% margin = at risk
+from config.settings import get_settings
+
+settings = get_settings()
+MARGIN_AT_RISK_THRESHOLD = settings.margin_at_risk_pct
 
 # USD/INR rate (update periodically via env)
-USD_TO_INR = float(os.getenv("USD_TO_INR_RATE", "83.0"))
+USD_TO_INR = settings.inr_to_usd_rate
 
 
 class ProfitAnalytics:

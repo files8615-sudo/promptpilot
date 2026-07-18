@@ -28,8 +28,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-PKCE_STATE_TTL_SEC   = int(os.getenv("PKCE_STATE_TTL_SECONDS", "600"))   # 10 min
-PKCE_CODE_TTL_SEC    = int(os.getenv("PKCE_CODE_TTL_SECONDS", "60"))     # 1 min (RFC max)
+from config.settings import get_settings
+
+PKCE_STATE_TTL_SEC   = get_settings().pkce_state_ttl_seconds
+PKCE_CODE_TTL_SEC    = get_settings().pkce_code_ttl_seconds
 AUTH_CODE_TOMBSTONE_TTL = 3600   # remember used codes for 1 hr (replay prevention)
 
 _NS_STATE  = "pkce:state:"

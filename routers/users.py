@@ -196,68 +196,59 @@ async def delete_user_account(
     """
     GDPR Article 17 — Right to Erasure.
 
-    Full deletion sequence (order is intentional — fail-hard on Redis purge):
-      1. GDPRDeletionService: revoke all refresh tokens + purge Redis auth keys
-         (user cannot authenticate after this step even if DB deletion fails)
-      2. DB anonymization: nullify user_id on prompts/feedback, hard-delete User row
-      3. Subprocessor notification record written to Redis for DPO team
-      4. Signed erasure certificate returned in response body
+    Full deletion sequence using DeletionOrchestrator:
+      1. Local deletion (auth + database)
+      2. Third-party deletions (Stripe, Razorpay, Sentry, Analytics)
+      3. Signed deletion certificate
+      4. Audit trail
     """
     logger = logging.getLogger(__name__)
     uid_str = str(current_user_id)
 
-    # Step 1: Purge Redis auth state (tokens, sessions, MFA keys).
-    # GDPRDeletionService raises RuntimeError on Redis failure — the certificate
-    # must NOT be issued if auth keys cannot be purged (GDPR Art. 17 compliance).
     try:
-        from services.compliance_engine import get_gdpr_deletion_service
-        gdpr_svc = get_gdpr_deletion_service()
-        certificate = await gdpr_svc.delete_auth_data_and_certify(uid_str, key_version="v2")
-    except RuntimeError as exc:
-        logger.error("GDPR erasure failed at Redis purge stage for user_id=%s: %s", current_user_id, exc)
-        raise HTTPException(
-            status_code=500,
-            detail="Account deletion incomplete: authentication data could not be purged. "
-                   "Please try again or contact support.",
+        from services.gdpr.deletion_orchestrator import get_deletion_orchestrator
+        
+        orchestrator = get_deletion_orchestrator()
+        report = await orchestrator.delete_user_complete(
+            user_id=uid_str,
+            requested_by=uid_str  # Self-deletion
         )
-    except Exception as exc:
-        logger.error("GDPR erasure unexpected error user_id=%s: %s", current_user_id, exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Error during account deletion. Please contact support.")
 
-    # Step 2: Anonymize DB records and hard-delete User row.
-    # CT-3: Bind tenant RLS context so PostgreSQL row-level security is enforced
-    # during the delete query — prevents cross-tenant row deletion.
-    try:
-        tenant = await resolve_tenant_context(db, user_id=current_user_id, requested_org_id=None)
-        await bind_db_tenant_context(db, tenant)
-        db_service = DatabaseService(db)
-        success = await db_service.delete_user_account(current_user_id)
-        if not success:
-            # Redis already purged — partial deletion. Log for manual remediation.
+        if report["local_deletion"] != "completed":
             logger.error(
-                "GDPR partial deletion: Redis purged but DB user not found user_id=%s cert_id=%s",
-                current_user_id, certificate.get("certificate_id", "unknown"),
+                "GDPR deletion failed: %s",
+                report.get("error", "Unknown error")
             )
-            raise HTTPException(status_code=404, detail="User not found")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Account deletion failed: {report.get('error', 'Unknown error')}"
+            )
+
+        logger.info(
+            "GDPR erasure complete user_id=%s deletion_id=%s",
+            current_user_id, report["deletion_id"],
+        )
+
+        return {
+            "status": "success",
+            "message": "Account deleted and data anonymized per GDPR Art. 17",
+            "deletion_id": report["deletion_id"],
+            "erasure_certificate_id": report["certificate"]["certificate_id"],
+            "erased_at": report["certificate"]["deleted_at"],
+            "third_party_status": report["third_party_deletions"],
+        }
+
     except HTTPException:
         raise
     except Exception as exc:
         logger.error(
-            "GDPR erasure DB anonymization failed user_id=%s cert_id=%s: %s",
-            current_user_id, certificate.get("certificate_id", "unknown"), exc, exc_info=True,
+            "GDPR deletion unexpected error user_id=%s: %s",
+            current_user_id, exc, exc_info=True
         )
-        raise HTTPException(status_code=500, detail="Error anonymizing account data. Please contact support.")
-
-    logger.info(
-        "GDPR erasure complete user_id=%s cert_id=%s",
-        current_user_id, certificate.get("certificate_id", "unknown"),
-    )
-    return {
-        "status": "success",
-        "message": "Account deleted and data anonymized per GDPR Art. 17",
-        "erasure_certificate_id": certificate.get("certificate_id"),
-        "erased_at": certificate.get("timestamp"),
-    }
+        raise HTTPException(
+            status_code=500,
+            detail="Error during account deletion. Please contact support."
+        )
 
 
 

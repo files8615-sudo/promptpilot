@@ -1,0 +1,107 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: retention-cleanup
+  namespace: production
+  labels:
+    app: prompt-api
+    component: retention-worker
+    version: v2.0.0
+spec:
+  # Run every 6 hours
+  schedule: "0 */6 * * *"
+  
+  # Keep history of last 3 successful and 3 failed jobs
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  
+  # Don't start new job if previous is still running
+  concurrencyPolicy: Forbid
+  
+  jobTemplate:
+    metadata:
+      labels:
+        app: prompt-api
+        component: retention-worker
+    spec:
+      # Cleanup completed jobs after 1 hour
+      ttlSecondsAfterFinished: 3600
+      
+      # Retry up to 2 times on failure
+      backoffLimit: 2
+      
+      template:
+        metadata:
+          labels:
+            app: prompt-api
+            component: retention-worker
+        spec:
+          restartPolicy: OnFailure
+          
+          # Use same service account as API
+          serviceAccountName: prompt-api
+          
+          containers:
+          - name: retention-cleanup
+            image: gcr.io/promptintel/api:latest
+            imagePullPolicy: IfNotPresent
+            
+            # Run worker in one-shot mode
+            command:
+              - python
+              - -m
+              - workers.retention_cleanup_worker
+              - --once
+            
+            env:
+            # Database connection
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: db-credentials
+                  key: url
+            
+            # Encryption keys (for decryption if needed)
+            - name: ENVELOPE_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: encryption-keys
+                  key: envelope-master-key
+                  optional: true
+            
+            - name: VAULT_ADDR
+              value: "https://vault.prod.example.com"
+            
+            - name: VAULT_ROLE
+              value: "prompt-api"
+            
+            # Worker configuration
+            - name: LOG_LEVEL
+              value: "INFO"
+            
+            - name: BATCH_SIZE
+              value: "1000"
+            
+            # Application settings
+            - name: ENVIRONMENT
+              value: "production"
+            
+            resources:
+              requests:
+                memory: "256Mi"
+                cpu: "100m"
+              limits:
+                memory: "512Mi"
+                cpu: "500m"
+            
+            # Liveness probe (check if worker is responsive)
+            livenessProbe:
+              exec:
+                command:
+                - python
+                - -c
+                - "import sys; sys.exit(0)"
+              initialDelaySeconds: 10
+              periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3

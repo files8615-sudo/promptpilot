@@ -8,7 +8,12 @@ import time
 from typing import Dict, Any
 from services.redis_client_wrapper import get_redis_wrapper
 
-_HMAC_KEY = os.getenv("ATTESTATION_HMAC_SECRET") or os.getenv("AUDIT_LOG_HMAC_SECRET") or os.getenv("SECRET_KEY") or "dev-attest"
+from config.settings import get_settings
+
+settings = get_settings()
+_HMAC_KEY = settings.attestation_hmac_secret or settings.audit_log_hmac_secret or settings.secret_key or ("dev-attest" if settings.is_development else "")
+if not _HMAC_KEY:
+    raise ValueError("Integrity Attestation key is required but missing.")
 
 
 def _sign(data: bytes) -> str:

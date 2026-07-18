@@ -45,10 +45,12 @@ from typing import Any, Callable, Coroutine, Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Safety gate ────────────────────────────────────────────────
-CHAOS_ENABLED = os.getenv("CHAOS_ENABLED", "0") == "1"
-CHAOS_MAX_DURATION_SEC = int(os.getenv("CHAOS_MAX_DURATION_SEC", "60"))
-CHAOS_DEFAULT_DURATION_SEC = int(os.getenv("CHAOS_DEFAULT_DURATION_SEC", "10"))
+from config.settings import get_settings
+
+settings = get_settings()
+CHAOS_ENABLED = settings.chaos_enabled
+CHAOS_MAX_DURATION_SEC = settings.chaos_max_duration_sec
+CHAOS_DEFAULT_DURATION_SEC = settings.chaos_default_duration_sec
 
 
 class ScenarioStatus(str, Enum):

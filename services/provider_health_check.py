@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from config.settings import get_settings
 import os
 import time
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-_PING_TIMEOUT_SECONDS = float(os.getenv("PROVIDER_PING_TIMEOUT_SECONDS", "8.0"))
+_PING_TIMEOUT_SECONDS = 8.0
 
 
 @dataclass
@@ -79,7 +80,7 @@ class ProviderHealthReport:
 
 async def _ping_groq() -> ProviderPingResult:
     """List Groq models — zero token cost, confirms key is live."""
-    key = os.getenv("GROQ_API_KEY", "")
+    key = get_settings().groq_api_key
     provider = "groq"
 
     if not (key and not key.startswith(("your_", "replace_", "gsk_live_replace")) and len(key) > 20):
@@ -112,7 +113,7 @@ async def _ping_groq() -> ProviderPingResult:
 
 async def _ping_openai() -> ProviderPingResult:
     """List OpenAI models — zero token cost, confirms key is live."""
-    key = os.getenv("OPENAI_API_KEY", "")
+    key = get_settings().openai_api_key
     provider = "openai"
 
     if not (key and not key.startswith(("your_", "replace_", "sk-your")) and len(key) > 20):
@@ -147,7 +148,7 @@ async def _ping_anthropic() -> ProviderPingResult:
     Count tokens on a trivial 1-word message. This is the cheapest Anthropic
     API call that requires a valid, live key (no tokens are generated).
     """
-    key = os.getenv("ANTHROPIC_API_KEY", "")
+    key = get_settings().anthropic_api_key
     provider = "anthropic"
 
     if not (key and not key.startswith(("your_", "replace_", "sk-ant-your")) and len(key) > 20):
@@ -194,7 +195,7 @@ async def _ping_anthropic() -> ProviderPingResult:
 
 async def _ping_gemini() -> ProviderPingResult:
     """List Gemini models via REST — zero token cost."""
-    key = os.getenv("GEMINI_API_KEY", "")
+    key = get_settings().gemini_api_key
     provider = "gemini"
 
     if not (key and not key.startswith(("your_", "replace_", "AIza_replace")) and len(key) > 20):

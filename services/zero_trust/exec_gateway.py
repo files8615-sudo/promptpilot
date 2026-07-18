@@ -35,15 +35,16 @@ from services.zero_trust.output_validator import validate_output, validate_path,
 
 logger = logging.getLogger(__name__)
 
-_BROKER_SECRET = os.getenv("CAPABILITY_BROKER_SECRET", "")
+from config.settings import get_settings
+
+_BROKER_SECRET = get_settings().capability_broker_secret
 if not _BROKER_SECRET:
     import logging as _log
     _log.getLogger(__name__).critical(
-        "CAPABILITY_BROKER_SECRET is not set — exec_gateway HMAC verification is invalid. "
-        "Set this env var before deploying to production."
+        "CAPABILITY_BROKER_SECRET is not set — exec_gateway HMAC verification is invalid."
     )
-_EXEC_TIMEOUT_SECONDS = int(os.getenv("TOOL_EXEC_TIMEOUT_S", "30"))
-_MAX_PROC_MEM_MB = int(os.getenv("TOOL_MAX_MEM_MB", "256"))
+_EXEC_TIMEOUT_SECONDS = get_settings().tool_exec_timeout_s
+_MAX_PROC_MEM_MB = get_settings().tool_max_mem_mb
 
 
 # ── Data structures ───────────────────────────────────────────────────────────

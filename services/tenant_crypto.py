@@ -12,11 +12,12 @@ import logging
 from cryptography.fernet import Fernet
 from sqlalchemy.ext.asyncio import AsyncSession
 from database.models import User
+from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
 # Derive a cryptographically sound base64 URL-safe 32-byte KEK from raw master environment variable
-_MASTER_KEY_RAW = os.getenv("AEGIS_MASTER_KEY")
+_MASTER_KEY_RAW = get_settings().aegis_master_key
 if not _MASTER_KEY_RAW or _MASTER_KEY_RAW == "default-aegis-sovereign-master-key-32-chars-long!":
     raise RuntimeError(
         "CRITICAL SECURITY CONFIGURATION ERROR: "

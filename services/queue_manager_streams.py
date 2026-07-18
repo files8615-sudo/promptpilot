@@ -20,12 +20,15 @@ from observability.instruments import redis_stream_span, record_dlq_event
 
 logger = logging.getLogger(__name__)
 
-STREAM_KEY = os.getenv("STREAM_QUEUE_KEY", "stream:prompt_jobs")
-GROUP_NAME = os.getenv("STREAM_GROUP", "prompt_jobs_group")
-CONSUMER_PREFIX = os.getenv("STREAM_CONSUMER_PREFIX", "consumer-")
-DLQ_STREAM = os.getenv("STREAM_DLQ", "stream:dlq:prompt_jobs")
-READ_COUNT = int(os.getenv("STREAM_READ_COUNT", "10"))
-BLOCK_MS = int(os.getenv("STREAM_BLOCK_MS", "1000"))
+from config.settings import get_settings
+
+settings = get_settings()
+STREAM_KEY = settings.stream_queue_key
+GROUP_NAME = settings.stream_group
+CONSUMER_PREFIX = settings.stream_consumer_prefix
+DLQ_STREAM = settings.stream_dlq
+READ_COUNT = settings.stream_read_count
+BLOCK_MS = settings.stream_block_ms
 
 
 async def _get_redis():

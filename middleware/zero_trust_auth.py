@@ -21,12 +21,12 @@ import hashlib
 import hmac
 import inspect
 import logging
-import os
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Optional, Set
+from typing import Any, Callable, Dict, Optional, Set, Awaitable
+from config.settings import get_settings
 from services.runtime_topology import should_skip_heavy_startup
 
 from fastapi import HTTPException, Request, Response
@@ -47,20 +47,23 @@ from metrics import (
 logger = logging.getLogger(__name__)
 
 # ── Configuration ──────────────────────────────────────────────────────────
+# SECURITY FIX: Migrate from os.getenv() to centralized Settings object
 
-SPIFFE_TRUST_DOMAIN  = os.getenv("SPIFFE_TRUST_DOMAIN", "spiffe://ai-saas.prod")
-JWT_AUDIENCE         = os.getenv("JWT_AUDIENCE", "ai-saas-api")
-JTI_TTL_SECONDS      = int(os.getenv("JTI_TTL_SECONDS", "300"))    # 5 min replay window
-REQUIRE_MTLS         = os.getenv("REQUIRE_MTLS", "true").lower() == "true"
-HMAC_SIGNING_SECRET  = os.getenv("REQUEST_SIGNING_SECRET", "")
+_settings = get_settings()
+
+SPIFFE_TRUST_DOMAIN  = _settings.get_env("SPIFFE_TRUST_DOMAIN", "spiffe://ai-saas.prod")
+JWT_AUDIENCE         = _settings.get_env("JWT_AUDIENCE", "ai-saas-api")
+JTI_TTL_SECONDS      = int(_settings.get_env("JTI_TTL_SECONDS", "300"))    # 5 min replay window
+REQUIRE_MTLS         = _settings.get_env("REQUIRE_MTLS", "true").lower() == "true"
+HMAC_SIGNING_SECRET  = _settings.request_signing_secret
 _TRUSTED_SERVICE_IDS = {
     value.strip()
-    for value in os.getenv("TRUSTED_INTERNAL_SERVICE_SPIFFE_IDS", "").split(",")
+    for value in _settings.get_env("TRUSTED_INTERNAL_SERVICE_SPIFFE_IDS", "").split(",")
     if value.strip()
 }
 _REQUIRED_SIGNATURE_PREFIXES = tuple(
     value.strip()
-    for value in os.getenv("ZERO_TRUST_HMAC_REQUIRED_PREFIXES", "/api/internal/").split(",")
+    for value in _settings.get_env("ZERO_TRUST_HMAC_REQUIRED_PREFIXES", "/api/internal/").split(",")
     if value.strip()
 )
 
@@ -490,7 +493,7 @@ class RequestSigningVerifier:
 # Set this to the internal IP range of your mTLS-terminating proxy (e.g. Envoy, Nginx).
 # Only requests from these IPs will have their X-Forwarded-Client-Cert header trusted.
 # If empty, XFCC is always distrusted from the network edge.
-_TRUSTED_PROXY_CIDRS_RAW = os.getenv("TRUSTED_PROXY_CIDRS", "")
+_TRUSTED_PROXY_CIDRS_RAW = _settings.get_env("TRUSTED_PROXY_CIDRS", "")
 
 
 def _is_trusted_proxy(client_host: str) -> bool:

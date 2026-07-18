@@ -27,12 +27,13 @@ import logging
 import os
 import time
 from typing import Optional
+from config.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
-DLQ_POLL_INTERVAL = float(os.getenv("DLQ_POLL_INTERVAL_SECONDS", "30"))
-DLQ_BATCH_SIZE = int(os.getenv("DLQ_BATCH_SIZE", "10"))
-DLQ_MAX_AGE_HOURS = int(os.getenv("DLQ_MAX_AGE_HOURS", "168"))  # 7 days
+DLQ_POLL_INTERVAL = get_settings().dlq_poll_interval_seconds
+DLQ_BATCH_SIZE = get_settings().dlq_batch_size
+DLQ_MAX_AGE_HOURS = get_settings().dlq_max_age_hours
 
 # Transient errors eligible for one automatic retry
 _TRANSIENT_ERRORS = {"job_timeout", "redis_unavailable", "connection_reset"}

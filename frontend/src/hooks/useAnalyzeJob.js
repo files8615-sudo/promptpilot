@@ -333,7 +333,7 @@ export function useAnalyzeJob({ authHeaders = {} } = {}) {
       let encounteredTerminal = false;
 
       try {
-        for await (const event of readSseEvents(`${API_BASE_URL}/v2/jobs/${jobId}/events`, { headers, signal: controller.signal })) {
+        for await (const event of readSseEvents(`${API_BASE_URL}/api/v2/jobs/${jobId}/events`, { headers, signal: controller.signal })) {
           const outcome = handleEvent(jobId, event, { expectReplayFirstEvent });
           expectReplayFirstEvent = false;
 

@@ -32,11 +32,13 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-MFA_ISSUER            = os.getenv("MFA_ISSUER", "PromptIntelligence")
-MFA_TOTP_WINDOW       = int(os.getenv("MFA_TOTP_WINDOW", "1"))   # ±steps
-MFA_RATE_LIMIT_TRIES  = int(os.getenv("MFA_RATE_LIMIT_TRIES", "5"))
-MFA_LOCKOUT_SEC       = int(os.getenv("MFA_LOCKOUT_SEC", "900"))  # 15 min
-MFA_SECRET_ENC_KEY    = os.getenv("MFA_SECRET_ENC_KEY", "")       # 32-byte Fernet key (base64url)
+from config.settings import get_settings
+
+MFA_ISSUER            = "PromptIntelligence"
+MFA_TOTP_WINDOW       = 1   # ±steps
+MFA_RATE_LIMIT_TRIES  = 5
+MFA_LOCKOUT_SEC       = 900  # 15 min
+MFA_SECRET_ENC_KEY    = get_settings().mfa_secret_enc_key
 
 _NS_MFA_RATE   = "mfa:rate:"
 _NS_MFA_USED   = "mfa:used:"
@@ -56,10 +58,12 @@ def _get_fernet():
     """Return Fernet instance for encrypting TOTP secrets at rest."""
     try:
         from cryptography.fernet import Fernet
-        key = MFA_SECRET_ENC_KEY.encode() if MFA_SECRET_ENC_KEY else None
+        settings = get_settings()
+        key = settings.mfa_secret_enc_key.encode() if settings.mfa_secret_enc_key else None
         if not key:
-            # Derive a deterministic key from SECRET_KEY for local dev
-            sk = os.getenv("SECRET_KEY", "dev-only-secret-key-not-for-prod")
+            sk = settings.secret_key
+            if not sk or (settings.is_production and (sk == "dev-only-secret-key-not-for-prod" or "change-me" in sk)):
+                raise ValueError("SECRET_KEY must be secure and set in production.")
             key = base64.urlsafe_b64encode(hashlib.sha256(sk.encode()).digest())
         return Fernet(key)
     except ImportError:

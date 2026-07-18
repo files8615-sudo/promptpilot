@@ -1,4 +1,4 @@
-﻿from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, WebSocket, WebSocketDisconnect, status, Request
+from fastapi import FastAPI, HTTPException, Depends, BackgroundTasks, WebSocket, WebSocketDisconnect, status, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -33,31 +33,20 @@ from dotenv import load_dotenv
 # 1. System environment variables (Docker/K8s) ALWAYS take precedence.
 # 2. We only load .env.local if ENV is not 'production' and we're NOT in Docker.
 # ---------------------------------------------------------------------------
-is_docker = os.path.exists("/.dockerenv") or os.getenv("DOCKER_ENV") == "true"
-env_name = os.getenv("ENV", "development").lower()
+from config.settings import get_settings
 
-if not is_docker:
-    # Allow tests to disable dotenv via PYTHON_DOTENV_DISABLED
-    if os.getenv("PYTHON_DOTENV_DISABLED", "").lower() not in {"1", "true", "yes"}:
-        # Load .env.local FIRST (real keys) â€” it takes priority over .env (dummy keys)
-        if env_name != "production" and os.path.exists(".env.local"):
-            load_dotenv(".env.local", override=True)
-        # .env provides defaults for any keys not set above
-        load_dotenv(".env", override=False)
-    else:
-        # Dotenv disabled by environment; do not load .env files in tests
-        pass
+settings = get_settings()
+
+is_docker = os.path.exists("/.dockerenv") or os.getenv("DOCKER_ENV") == "true"
+env_name = settings.env.lower()
+_env = env_name
 
 # Debug prints â€” gated on DEBUG_ENV=true only to prevent credential leaks in logs.
-# SECURITY: The previous condition `not is_docker` was True for every non-Docker runtime
-# (VMs, bare metal, cloud) and would print Redis URLs (with embedded passwords) on every
-# cold start. Now only explicit opt-in via DEBUG_ENV=true triggers output, and passwords
-# are redacted from the URL before printing.
 if os.getenv("DEBUG_ENV") == "true":
     import urllib.parse as _urlparse
     print(f"DEBUG: ENV={env_name}, is_docker={is_docker}")
     for _var in ("REDIS_URL", "REDIS_QUEUE_URL", "REDIS_CACHE_URL"):
-        _raw = os.getenv(_var, "")
+        _raw = settings.get_env(_var) or ""
         try:
             _parsed = _urlparse.urlparse(_raw)
             _safe = _parsed._replace(password="***").geturl() if _parsed.password else _raw
@@ -66,19 +55,8 @@ if os.getenv("DEBUG_ENV") == "true":
         print(f"DEBUG: {_var}={_safe}")
 
 # â”€â”€ CRITICAL SECURITY: Loadtest Bypass Fail-Safe â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-# ENABLE_LOADTEST_BYPASS bypasses authentication and MUST NEVER be enabled
-# outside strictly controlled local/development environments.
-# SECURITY FIX: Previous guard only blocked `production`/`prod` â€” any other
-# value (staging, preprod, empty string) was silently allowed. Now we use an
-# explicit allowlist: only `development`, `dev`, `local`, and `test` may have
-# the bypass flag set. All other environments crash-fail at import time.
-_env = (os.getenv("ENV") or os.getenv("APP_ENV") or "").strip().lower()
-_bypass_on = os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower()
+_bypass_on = settings.enable_loadtest_bypass
 _BYPASS_ALLOWED_ENVS = {"development", "dev", "local", "test"}
-# P1-2 FIX: Treat absent ENV as a non-development environment (fail-closed).
-# An unset ENV variable defaults to "" which is NOT in _BYPASS_ALLOWED_ENVS,
-# meaning any bypass flag will cause a RuntimeError â€” preventing accidental bypass
-# in Kubernetes pods where ENV is not explicitly set.
 if not _env:
     import sys
     print(
@@ -87,22 +65,19 @@ if not _env:
         "Set ENV=development for local development.",
         file=sys.stderr,
     )
-if _bypass_on in {"1", "true", "yes", "on"} and _env not in _BYPASS_ALLOWED_ENVS:
+if _bypass_on and _env not in _BYPASS_ALLOWED_ENVS:
     raise RuntimeError(
         f"CRITICAL MISCONFIGURATION: ENABLE_LOADTEST_BYPASS=true is set in "
         f"env={_env!r}. This bypass is ONLY permitted in: {_BYPASS_ALLOWED_ENVS}. "
         "Set ENABLE_LOADTEST_BYPASS=false and redeploy immediately."
     )
-if _bypass_on in {"1", "true", "yes", "on"}:
-    # Use standard print â€” setup_logging() may not have run yet
+if _bypass_on:
     print(f"SECURITY WARNING: ENABLE_LOADTEST_BYPASS is enabled. Current ENV={_env!r}")
 
 
 # â”€â”€ CRITICAL SECURITY: TEST_MODE production guard â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-# TEST_MODE=true relaxes validation, enables mock responses, and may skip
-# security checks. It MUST NEVER be set in production or staging.
-_test_mode_on = os.getenv("TEST_MODE", "false").strip().lower()
-if _test_mode_on in {"1", "true", "yes", "on"} and _env not in _BYPASS_ALLOWED_ENVS:
+_test_mode_on = settings.test_mode
+if _test_mode_on and _env not in _BYPASS_ALLOWED_ENVS:
     raise RuntimeError(
         f"CRITICAL MISCONFIGURATION: TEST_MODE=true is set in env={_env!r}. "
         "TEST_MODE is ONLY permitted in: development, dev, local, test. "
@@ -208,25 +183,23 @@ try:
 except Exception:
     gov_api_router = None
 
-_ANALYTICS_CACHE_TTL_SECONDS = float(os.getenv("ANALYTICS_CACHE_TTL_SECONDS", "15"))
-_ANALYTICS_CACHE_BETA = float(os.getenv("ANALYTICS_CACHE_BETA", "1.0"))  # PER sensitivity
+_ANALYTICS_CACHE_TTL_SECONDS = settings.analytics_cache_ttl_seconds
+_ANALYTICS_CACHE_BETA = settings.analytics_cache_beta  # PER sensitivity
 
 
 def get_allowed_origins() -> List[str]:
-    raw = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://localhost:5174,http://localhost:3000")
-    extension_raw = os.getenv("ALLOWED_EXTENSION_ORIGINS", "")
-    web_origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
-    extension_origins = [origin.strip() for origin in extension_raw.split(",") if origin.strip()]
+    web_origins = [o.strip() for o in settings.allowed_origins.split(",") if o.strip()]
+    extension_origins = [o.strip() for o in settings.allowed_extension_origins.split(",") if o.strip()]
     return web_origins + extension_origins
 
 
 def get_runtime_config_issues() -> List[str]:
     issues = []
-    if not os.getenv("DATABASE_URL"):
-        issues.append("DATABASE_URL is not set")
-    if not os.getenv("SECRET_KEY"):
+    if not settings.database_url or "localhost" in settings.database_url and settings.is_production:
+        issues.append("DATABASE_URL is not set or points to localhost in production")
+    if not settings.secret_key:
         issues.append("SECRET_KEY is not set")
-    if not (os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL")):
+    if not settings.supabase_url:
         issues.append("Auth config invalid: SUPABASE_URL is required for JWKS authentication")
     return issues
 
@@ -315,7 +288,6 @@ async def _get_cached_analytics_data() -> dict:
     except Exception as exc:
         logger.warning("Redis PER read error in analytics: %s", exc)
 
-    try:
         data = await _fetch_fresh_analytics_data()
         if redis_client and data is not None:
             expiry_ts = time.time() + ttl
@@ -330,13 +302,13 @@ async def _get_cached_analytics_data() -> dict:
 
 
 def check_production_safety_attestation() -> None:
-    env = os.getenv("ENV", "").strip().lower()
+    env = settings.env.strip().lower()
     if env == "production":
         # INFRA-M1 FIX: TESTING=true in production no longer returns early.
         # Previously the entire safety attestation was skipped when TESTING=true,
         # meaning a misconfigured production pod with TESTING=true bypassed ALL
         # safety guards. Now we log a CRITICAL warning and still verify the
-        # database is not SQLite/dev â€” the single most dangerous misconfiguration.
+        # database is not SQLite/dev — the single most dangerous misconfiguration.
         is_testing = bool(
             os.getenv("TESTING")
             or os.getenv("PYTEST_CURRENT_TEST")
@@ -350,7 +322,7 @@ def check_production_safety_attestation() -> None:
                 "Verifying minimum DB safety check regardless."
             )
             # Still enforce the most dangerous misconfiguration even in test mode
-            db_url = os.getenv("DATABASE_URL", "").strip()
+            db_url = settings.database_url.strip()
             if "sqlite" in db_url.lower() or "dev_local" in db_url.lower():
                 raise RuntimeError(
                     "Production safety violation: DATABASE_URL points to SQLite/dev database "
@@ -359,26 +331,23 @@ def check_production_safety_attestation() -> None:
             return
 
         # 1. Check debug flags
-        if os.getenv("DEBUG_ENV", "false").strip().lower() in ("1", "true", "yes", "on"):
-            raise RuntimeError("Production safety violation: DEBUG_ENV is enabled in production mode.")
-        
-        if os.getenv("ENABLE_LOADTEST_BYPASS", "false").strip().lower() in ("1", "true", "yes", "on"):
+        if settings.enable_loadtest_bypass:
             raise RuntimeError("Production safety violation: ENABLE_LOADTEST_BYPASS is enabled in production mode.")
-        
+
         # 2. Check development/mock signing keys and credentials
-        jwt_pub_key = os.getenv("JWT_PUBLIC_KEY_PEM", "").strip()
+        jwt_pub_key = settings.jwt_public_key_pem.strip()
         if not jwt_pub_key or "mock" in jwt_pub_key.lower() or "placeholder" in jwt_pub_key.lower():
             raise RuntimeError("Production safety violation: JWT_PUBLIC_KEY_PEM is empty or using a mock/placeholder key in production.")
-            
-        db_url = os.getenv("DATABASE_URL", "").strip()
+
+        db_url = settings.database_url.strip()
         if not db_url or "sqlite" in db_url.lower() or "dev_local" in db_url.lower() or "test" in db_url.lower():
             raise RuntimeError("Production safety violation: DATABASE_URL points to a development/local SQLite database in production.")
-            
-        signing_secret = os.getenv("REQUEST_SIGNING_SECRET", "").strip()
+
+        signing_secret = settings.request_signing_secret.strip()
         if not signing_secret or signing_secret.lower() in ("dev", "test", "mock", "secret", "default", "placeholder"):
             raise RuntimeError("Production safety violation: REQUEST_SIGNING_SECRET is empty or using a development/mock secret in production.")
-            
-        supabase_url = os.getenv("SUPABASE_URL", "").strip()
+
+        supabase_url = settings.supabase_url.strip()
         if not supabase_url or "localhost" in supabase_url or "127.0.0.1" in supabase_url:
             raise RuntimeError("Production safety violation: SUPABASE_URL points to a local environment in production.")
 
@@ -398,8 +367,13 @@ async def lifespan(app: FastAPI):
     # We load them at startup so the in-memory read path is immediately correct.
     try:
         from shared_state import _load_disabled_entities_from_redis
-        await _load_disabled_entities_from_redis()
+        logger.info("STARTUP [0/4]: Connecting to Redis at: %s",
+                    (settings.redis_url or "redis://localhost:6379").split("@")[-1][:40])
+        await asyncio.wait_for(_load_disabled_entities_from_redis(), timeout=5.0)
         logger.info("Kill-switch: disabled_entities loaded from Redis")
+    except asyncio.TimeoutError:
+        logger.warning("Kill-switch: Redis timed out after 5s -- continuing without kill-switch. "
+                       "Check REDIS_URL in .env or confirm Redis is running.")
     except Exception as _ks_exc:
         logger.warning("Kill-switch: failed to hydrate from Redis at startup: %s", _ks_exc)
 
@@ -414,7 +388,7 @@ async def lifespan(app: FastAPI):
     # Validate auth config only on full startup; skip during lightweight test runs
     if not skip_heavy:
         validate_auth_config()
-    sentry_dsn = os.getenv("SENTRY_DSN")
+    sentry_dsn = settings.sentry_dsn
     if sentry_dsn and sentry_sdk:
         def before_send(event, hint):
             # 1. Protect Sensitive Data (PII/Credentials)
@@ -429,7 +403,7 @@ async def lifespan(app: FastAPI):
                     for key in list(req["data"].keys()):
                         if any(k in key.lower() for k in ("password", "secret", "token", "key", "credential")):
                             req["data"][key] = "[REDACTED]"
-            
+
             # 2. Exclude health check exceptions
             exc_info = hint.get("exc_info")
             if exc_info:
@@ -447,9 +421,9 @@ async def lifespan(app: FastAPI):
 
         sentry_sdk.init(
             dsn=sentry_dsn,
-            release=os.getenv("APP_VERSION", "0.0.0"),
-            environment=os.getenv("ENV", "development"),
-            traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.1")),
+            release=settings.app_version,
+            environment=settings.env,
+            traces_sample_rate=settings.sentry_traces_sample_rate,
             before_send=before_send,
             before_send_transaction=before_send_transaction,
         )
@@ -458,36 +432,170 @@ async def lifespan(app: FastAPI):
     # Initialize default data
     from database.models import AsyncSessionLocal, User
     from governance_service import GovernanceService
-    from sqlalchemy.exc import SQLAlchemyError
+    from sqlalchemy.exc import SQLAlchemyError, OperationalError
     from sqlalchemy import select
-    
-    async with AsyncSessionLocal() as db:
-        # Migration Health Check: ensure required columns exist on startup.
-        try:
-            await db.execute(select(User.consent_tos).limit(1))
-            logger.info("MigrationHealthCheck passed: required columns present.")
-        except SQLAlchemyError as exc:
-            logger.critical("MigrationHealthCheck failed: Database schema is out of sync. Please run migrations. Error: %s", exc)
-            raise RuntimeError(f"Database schema check failed. Missing columns. Run migrations. Error: {exc}") from exc
 
-        gov = GovernanceService(db)
-        try:
-            await gov.ensure_default_plan()
-            logger.info("Verified default system plans")
-        except Exception as exc:
-            logger.warning("Skipping default plan verification during startup: %s", exc)
+    logger.info("STARTUP [1/4]: Attempting database connection to: %s",
+                (settings.database_url or "").split("@")[-1][:60])
+
+    try:
+        async with asyncio.timeout(10):
+            async with AsyncSessionLocal() as db:
+                # Comprehensive Migration Health Check
+                logger.info("STARTUP [2/4]: Database connected — running comprehensive schema validation...")
+                
+                # Define critical tables and their required columns
+                REQUIRED_SCHEMA = {
+                    "users": ["id", "email", "consent_tos", "api_key_hash", "created_at"],
+                    "processed_webhooks": ["id", "provider", "event_id", "status", "payload", "error_msg", "created_at", "updated_at"],
+                    "billing_outbox": ["id", "request_id", "aggregate_type", "entry_json", "created_at", "processed_at", "retry_count", "last_error", "org_id"],
+                    "plans": ["id", "code", "name", "active"],
+                    "subscriptions": ["id", "user_id", "plan_id", "status"],
+                }
+                
+                missing_schema = {}
+                for table_name, required_cols in REQUIRED_SCHEMA.items():
+                    try:
+                        # Query information_schema to check columns
+                        result = await db.execute(text(f"""
+                            SELECT column_name 
+                            FROM information_schema.columns 
+                            WHERE table_name = :table_name
+                        """), {"table_name": table_name})
+                        
+                        existing_cols = {row[0] for row in result}
+                        missing_cols = set(required_cols) - existing_cols
+                        
+                        if missing_cols:
+                            missing_schema[table_name] = list(missing_cols)
+                            logger.error(
+                                "Schema validation FAILED for table '%s': missing columns %s",
+                                table_name, missing_cols
+                            )
+                    except SQLAlchemyError as exc:
+                        logger.error("Schema validation error for table '%s': %s", table_name, exc)
+                        missing_schema[table_name] = f"error: {exc}"
+                
+                if missing_schema:
+                    error_msg = (
+                        "DATABASE SCHEMA OUT OF SYNC - Missing required columns:\n" +
+                        "\n".join(f"  • {table}: {cols}" for table, cols in missing_schema.items()) +
+                        "\n\nFIX: Run migrations with: alembic upgrade head"
+                    )
+                    logger.critical(error_msg)
+                    raise RuntimeError(error_msg)
+                
+                logger.info("STARTUP [2/4]: Schema validation PASSED - all required columns present.")
+
+                gov = GovernanceService(db)
+                try:
+                    logger.info("STARTUP [3/4]: Verifying default system plans...")
+                    await gov.ensure_default_plan()
+                    logger.info("STARTUP [3/4]: Verified default system plans.")
+                except Exception as exc:
+                    logger.warning("Skipping default plan verification during startup: %s", exc)
+
+    except asyncio.TimeoutError:
+        logger.critical(
+            "STARTUP BLOCKED: Database connection timed out after 10 seconds.\n"
+            "  → Check PostgreSQL is running: pg_ctl status\n"
+            "  → Check DATABASE_URL in .env: %s\n"
+            "  → Try: psql %s",
+            (settings.database_url or "").split("@")[-1][:60],
+            (settings.database_url or "").split("@")[-1][:60],
+        )
+        raise RuntimeError(
+            "Database connection timed out after 10s. "
+            "Is PostgreSQL running? Check DATABASE_URL in .env."
+        )
+    except OperationalError as exc:
+        logger.critical(
+            "STARTUP BLOCKED: Database connection failed.\n"
+            "  → Error: %s\n"
+            "  → Check PostgreSQL is running and DATABASE_URL is correct in .env\n"
+            "  → DATABASE_URL: %s",
+            exc,
+            (settings.database_url or "").split("@")[-1][:60],
+        )
+        raise RuntimeError(f"Database connection failed: {exc}") from exc
 
     # â”€â”€ Provider Key Validation (cryptographic ping, not string inspection) â”€â”€
-    # Fires concurrently for all configured providers. Non-fatal: the app
-    # boots even if a provider is unreachable; circuit breakers handle
-    # runtime degradation. A CRITICAL log is emitted if NO provider is live.
+    # -- Provider Key Validation (cryptographic ping, not string inspection) --
+    # Fires concurrently for all configured providers.
+    #   * Missing key  -> provider disabled; warning logged (non-fatal).
+    #   * All missing  -> RuntimeError raised; startup aborted.
+    # Circuit breakers handle runtime degradation after startup.
+    _provider_report = None
     try:
         from services.provider_health_check import validate_provider_keys
         _provider_report = await validate_provider_keys()
         _provider_report.log_summary()
         app.state.provider_health = _provider_report
+
+        # Abort startup only when every provider is unconfigured/unreachable.
+        if not _provider_report.any_reachable:
+            if settings.env.lower() == "production":
+                raise RuntimeError(
+                    "STARTUP ABORTED: No LLM provider is reachable. "
+                    "Set at least one of: OPENAI_API_KEY, ANTHROPIC_API_KEY, "
+                    "GEMINI_API_KEY, or GROQ_API_KEY. "
+                    "See .env.example for full configuration reference."
+                )
+    except RuntimeError:
+        raise  # propagate the abort-startup error
     except Exception as _phc_exc:
         logger.warning("Provider health check skipped: %s", _phc_exc)
+
+    # -- Startup Configuration Banner --
+    _env         = settings.env
+    _version     = settings.app_version
+    _db_url_safe = (settings.database_url or "").split("@")[-1][:60]
+    _redis_safe  = (settings.redis_url or "").split("@")[-1][:40]
+    _otel        = settings.get_env("OTEL_EXPORTER_OTLP_ENDPOINT") or "(disabled)"
+    _sentry      = "configured" if settings.sentry_dsn else "(disabled)"
+    _stripe_key  = settings.stripe_secret_key
+    _stripe      = "configured" if (_stripe_key.startswith("sk_") and "CHANGE_ME" not in _stripe_key) else "(disabled)"
+    _rzp_key     = settings.razorpay_key_id
+    _razorpay    = "configured" if (_rzp_key.startswith("rzp_") and "CHANGE_ME" not in _rzp_key) else "(disabled)"
+    _vault       = "active" if settings.vault_addr else "(env-only)"
+    _sentry_rate = str(settings.sentry_traces_sample_rate)
+
+    _provider_lines: list[str] = []
+    if _provider_report is not None:
+        for _r in _provider_report.results:
+            if not _r.available:
+                _provider_lines.append("    %-10s  NOT CONFIGURED" % _r.provider.upper())
+            elif _r.reachable:
+                _provider_lines.append("    %-10s  OK LIVE  (%sms)" % (_r.provider.upper(), _r.latency_ms))
+            else:
+                _short_err = (_r.error or "unknown")[:60]
+                _provider_lines.append("    %-10s  UNREACHABLE -- %s" % (_r.provider.upper(), _short_err))
+    else:
+        _provider_lines.append("    (health check skipped)")
+
+    logger.info(
+        "\n"
+        "=============================================================\n"
+        "                   STARTUP CONFIGURATION                    \n"
+        "=============================================================\n"
+        "  Version  : %-43s\n"
+        "  Env      : %-43s\n"
+        "  Database : %-43s\n"
+        "  Redis    : %-43s\n"
+        "  Secrets  : %-43s\n"
+        "  OTEL     : %-43s\n"
+        "  Sentry   : %-43s\n"
+        "  Stripe   : %-43s\n"
+        "  Razorpay : %-43s\n"
+        "=============================================================\n"
+        "  LLM PROVIDERS:\n"
+        "%s\n"
+        "=============================================================",
+        _version, _env, _db_url_safe, _redis_safe, _vault,
+        _otel, "%s (sample=%s)" % (_sentry, _sentry_rate),
+        _stripe, _razorpay,
+        "\n".join(_provider_lines),
+    )
 
     # Initialize admission gate (token bucket RPS limiter)
     from services.admission import get_global_gate
@@ -515,11 +623,11 @@ async def lifespan(app: FastAPI):
         _qm.start_worker()
         app.state.queue_manager = _qm
         logger.info("Backpressure queue worker started (max_concurrent=%s)",
-                    __import__('os').getenv('QUEUE_MAX_CONCURRENT', '50'))
+                    settings.queue_max_concurrent)
 
         # Optionally initialize the standalone Prompt Intelligence Engine container
         try:
-            if _pi_build_container is not None and os.getenv("ENABLE_PROMPT_ENGINE", "0").strip().lower() in ("1", "true", "yes"):
+            if _pi_build_container is not None and settings.enable_prompt_engine:
                 try:
                     pi_config = _pi_get_config()
                     pi_container = await _pi_build_container(pi_config)
@@ -1090,6 +1198,14 @@ app.include_router(billing.router, prefix="/api")
 app.include_router(billing.v1_router)
 app.include_router(governance.router, prefix="/api")
 
+# Standardized unified /api/v1 mounts for route versioning:
+app.include_router(prompts.router, prefix="/api/v1")
+app.include_router(v1_runtime.router, prefix="/api/v1")
+app.include_router(observability.router, prefix="/api/v1/observability")
+app.include_router(csp_report_router, prefix="/api/v1")
+app.include_router(billing.router, prefix="/api/v1")
+app.include_router(governance.router, prefix="/api/v1")
+
 # â”€â”€ P1: Real-Time Event Gateway â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 try:
     from routers.events_gateway import router as _events_router
@@ -1170,6 +1286,15 @@ app.include_router(command_center_router, prefix="/api/command-center", tags=["C
 app.include_router(jobs_router, tags=["Jobs"])
 app.include_router(command_center_router, prefix="/ws/command-center", tags=["Command Center WebSockets"])
 app.include_router(v3_autonomy_router, tags=["V3 Autonomy"])
+
+# Standardized unified /api/v1 and /api/v2 mounts for route versioning:
+app.include_router(users_router, prefix="/api/v1")
+app.include_router(prompts_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1/analytics")
+app.include_router(payments_router, prefix="/api/v1")
+app.include_router(ab_tests_router, prefix="/api/v1/ab-tests")
+app.include_router(command_center_router, prefix="/api/v1/command-center")
+app.include_router(jobs_router, prefix="/api")  # Mounts /v2/jobs under /api/v2/jobs
 
 
 # LT-13: GDPR Article 17 "Right to Erasure" endpoint
@@ -1861,10 +1986,56 @@ async def submit_feedback(
 
 
 # Liveness probe - unauthenticated, just checks if the process is responding
-@app.get("/health/live", include_in_schema=False)
+
+@app.get("/health/providers", tags=["Providers"])
+async def health_providers():
+    from services.provider_health_check import validate_provider_keys
+    report = await validate_provider_keys()
+    
+    return {
+        "status": "healthy" if report.any_reachable else "unhealthy",
+        "all_reachable": report.all_available_reachable,
+        "any_reachable": report.any_reachable,
+        "providers": [
+            {
+                "provider": r.provider,
+                "configured": r.available,
+                "reachable": r.reachable,
+                "latency_ms": r.latency_ms,
+                "error": r.error,
+                "warning": r.warning,
+            }
+            for r in report.results
+        ]
+    }
+
+# ============================================================================
+# HEALTH CHECK ENDPOINTS
+# ============================================================================
+# /health       - Unauthenticated basic health (for Docker/K8s health probes)
+# /health/live  - Liveness probe (process is alive)
+# /health/ready - Readiness probe (can serve traffic)
+# /health/deep  - Authenticated deep check with DB + Redis + providers
+# ============================================================================
+
+@app.get("/health", include_in_schema=False, tags=["ops"])
+async def health_check():
+    """
+    Basic unauthenticated health check for Docker/Kubernetes health probes.
+    Returns 200 if the application process is alive.
+    Use /health/ready for readiness checks.
+    """
+    return {
+        "status": "healthy",
+        "service": "promptpilot-backend",
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+
+
+@app.get("/health/live", include_in_schema=False, tags=["ops"])
 async def health_live():
     """
-    Kubernetes readiness probe - unauthenticated, zero-dependency.
+    Kubernetes liveness probe - unauthenticated, zero-dependency.
     Returns 200 immediately so k8s never removes a pod from rotation
     due to an overloaded auth or DB layer.
     """
@@ -1875,15 +2046,68 @@ async def health_live():
     }
 
 
+@app.get("/health/ready", include_in_schema=False, tags=["ops"])
+async def health_ready():
+    """
+    Kubernetes readiness probe - checks if service can handle requests.
+    Validates DB and Redis connectivity before marking pod as ready.
+    Returns 503 if critical dependencies are unavailable.
+    """
+    errors = []
+    
+    # Check database connectivity
+    try:
+        async with asyncio.timeout(3.0):
+            async with AsyncSessionLocal() as db:
+                await db.execute(text("SELECT 1"))
+    except asyncio.TimeoutError:
+        errors.append("database: timeout")
+    except Exception as e:
+        errors.append(f"database: {type(e).__name__}")
+    
+    # Check Redis connectivity (non-fatal, but logged)
+    redis_status = "unknown"
+    try:
+        from services.redis_wrapper import get_redis_wrapper
+        redis = get_redis_wrapper()
+        await asyncio.wait_for(redis.ping(), timeout=2.0)
+        redis_status = "ok"
+    except asyncio.TimeoutError:
+        redis_status = "timeout"
+        logger.warning("Readiness check: Redis ping timed out")
+    except Exception as e:
+        redis_status = f"error: {type(e).__name__}"
+        logger.warning("Readiness check: Redis unavailable: %s", e)
+    
+    if errors:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "status": "not_ready",
+                "errors": errors,
+                "redis": redis_status,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            }
+        )
+    
+    return {
+        "status": "ready",
+        "database": "ok",
+        "redis": redis_status,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    }
+
+
 # Deep health check - authenticated, checks DB and LLM provider availability
-@app.get("/health")
-async def health_check(
+@app.get("/health/deep", tags=["ops"])
+async def health_check_deep(
     current_user: str = Depends(get_current_user_required),
     db: AsyncSession = Depends(get_db),
 ):
     """
     Authenticated deep health check for ops dashboards.
-    Use /health/live for k8s readiness probes.
+    Validates DB, Redis, and LLM provider availability.
+    Use /health for basic probes, /health/ready for k8s readiness.
     """
     db_status = "unhealthy"
     try:
@@ -2771,67 +2995,28 @@ async def developer_mode(
     }
 
 if __name__ == "__main__":
+    import os as _os
+    # FIX: Use reload_dirs to watch ONLY Python source directories.
+    # Previously reload=True with reload_excludes caused Uvicorn/watchfiles to
+    # scan ALL files (including node_modules, .venv with 100k+ files) before
+    # applying exclusions -- causing a 2+ minute hang on Windows.
+    # reload_dirs restricts the watcher to only the specified directories,
+    # skipping node_modules, .venv, frontend, etc. entirely.
+    _src_dirs = [
+        _os.path.dirname(_os.path.abspath(__file__)),  # project root .py files
+    ]
+    # Only include subdirs that contain Python source
+    _watch_subdirs = ["routers", "services", "database", "middleware", "workers",
+                      "config", "domain", "auth", "dependencies"]
+    _reload_dirs = [d for d in [_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), s)
+                                for s in _watch_subdirs]
+                    if _os.path.isdir(d)]
+    _reload_dirs.append(_os.path.dirname(_os.path.abspath(__file__)))  # root .py files
+
     uvicorn.run(
         "api:app",
         host="0.0.0.0",
         port=8000,
         reload=True,
-        # Exclude non-source directories and high-churn files so watchfiles
-        # doesn't trigger a reload on every write to .db-wal / .log / .pyc.
-        # NOTE: watchfiles requires double-star globs (**) to match files at
-        # ANY depth, including the project root level.
-        reload_excludes=[
-            # Python caches (all depths)
-            "**/__pycache__/**",
-            "**/*.pyc",
-            "**/*.pyo",
-            "**/*.pyd",
-            # Log files
-            "**/*.log",
-            "api.log",
-            "matrix_auth_run.log",
-            "logs/**",
-            # SQLite / Postgres WAL -- written every transaction
-            "**/*.sqlite",
-            "**/*.db",
-            "**/*.db-wal",
-            "**/*.db-shm",
-            # Explicit root-level DB files (watchfiles matches from CWD)
-            "app.db", "app.db-wal", "app.db-shm",
-            "test.db", "test.db-wal", "test.db-shm",
-            "database.db",
-            "prompt_intelligence.db",
-            "test_prompt_intelligence.db",
-            # Test artefacts
-            "**/*.tmp",
-            "pytest_out.txt",
-            "test_output.txt",
-            "test_final*.txt",
-            "test_final_*",
-            "errors.txt",
-            "redis_test_output.txt",
-            "pytest_traceback.log",
-            "test_export.json",
-            ".pytest_cache/**",
-            ".pytest-tmp/**",
-            # Frontend (managed by Vite HMR, not uvicorn)
-            "frontend/**",
-            "node_modules/**",
-            # Virtualenvs
-            ".venv/**",
-            ".venv-1/**",
-            # Tooling / editor caches
-            "htmlcov/**",
-            ".mypy_cache/**",
-            ".semgrep/**",
-            ".zap/**",
-            ".vscode/**",
-            ".git/**",
-            # Scratch area
-            "scratch/**",
-            # Read-only diagnostic helpers (never contain app logic)
-            "diag_env.py",
-            "fix_arrows.py",
-            "analyze_results.py",
-        ],
+        reload_dirs=_reload_dirs,
     )

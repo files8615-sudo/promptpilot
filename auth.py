@@ -15,22 +15,23 @@ from services.security.capability_tokens import verify_capability_token
 
 logger = logging.getLogger(__name__)
 
+from config.settings import get_settings as _get_settings
+_settings = _get_settings()
+
 # JWT Configuration for Supabase
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-JWKS_URL = f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json"
-SUPABASE_JWKS_API_KEY = (
-    os.getenv("SUPABASE_JWKS_API_KEY")
-    or os.getenv("SUPABASE_ANON_KEY")
-    or os.getenv("VITE_SUPABASE_ANON_KEY")
-)
+# H-1 FIX: Use Settings exclusively — no os.getenv() fallback that bypasses centralized config.
+# If SUPABASE_URL is empty, validate_auth_config() will raise at startup (not silently fail at
+# first request). VITE_SUPABASE_ANON_KEY is a frontend-only var and must NEVER be read server-side.
+SUPABASE_URL = _settings.supabase_url
+JWKS_URL = f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json" if SUPABASE_URL else ""
+SUPABASE_JWKS_API_KEY = _settings.supabase_jwks_api_key or _settings.supabase_anon_key
 import json as _json  # local alias to avoid shadowing user-space 'json'
 
-JWKS_TTL = int(os.getenv("SUPABASE_JWKS_CACHE_TTL_SECONDS", "3600"))
+JWKS_TTL = _settings.jwks_ttl
 JWKS_CACHE_TTL_SECONDS = JWKS_TTL  # backward-compat alias
 
-_raw_audiences = os.getenv("JWT_AUDIENCES", "authenticated,prompt-intelligence")
-JWT_AUDIENCES = [aud.strip() for aud in _raw_audiences.split(",") if aud.strip()]
-LOCAL_TOKEN_AUDIENCE = os.getenv("LOCAL_TOKEN_AUDIENCE", "prompt-intelligence")
+JWT_AUDIENCES = _settings.jwt_audiences_list
+LOCAL_TOKEN_AUDIENCE = os.getenv("LOCAL_TOKEN_AUDIENCE", "prompt-intelligence")  # rarely overridden
 ALLOWED_JWT_ALGS = {"RS256", "ES256"}
 
 # ── JWKS Cache — Two-Tier (L1 in-process + L2 Redis) ─────────────────────────

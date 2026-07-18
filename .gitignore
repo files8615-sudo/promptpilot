@@ -15,6 +15,18 @@
 .env.local
 .env.staging
 
+# Frontend env files (Vite builds may include VITE_* vars at build time)
+# Exclude all frontend env files — only frontend/.env.example is tracked
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# VS Code Extension build artifacts — VSIX packages may embed API keys/DSNs
+# baked in at build time via SENTRY_DSN, NODE_ENV, etc.
+*.vsix
+extension-vscode/*.vsix
+extension/*.vsix
+
 # Certificates, private keys, keystores — NEVER commit
 *.pem
 *.key
@@ -180,3 +192,11 @@ VERIFICATION_RESULTS.json
 # ===================================================
 playwright.config.js
 *.db
+
+# ===================================================
+# Generated OpenAPI / SDK Client files
+# ===================================================
+dump_openapi.py
+openapi.json
+openapitools.json
+sdk/

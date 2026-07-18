@@ -19,10 +19,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import os
 import time
 from decimal import Decimal
 from typing import Optional
+
+from config.settings import get_settings
 
 from services.payments.gateway_interface import (
     GatewayHealthStatus, GatewayOrder, GatewayPaymentResult,
@@ -32,21 +33,24 @@ from services.payments.gateway_interface import (
 
 logger = logging.getLogger(__name__)
 
-STRIPE_SECRET_KEY           = os.getenv("STRIPE_SECRET_KEY", "")
-STRIPE_PUBLISHABLE_KEY      = os.getenv("STRIPE_PUBLISHABLE_KEY", "")
-STRIPE_WEBHOOK_SECRET       = os.getenv("STRIPE_WEBHOOK_SECRET", "")
-STRIPE_WEBHOOK_SECRET_PREV  = os.getenv("STRIPE_WEBHOOK_SECRET_PREV", "")
-STRIPE_WEBHOOK_TOLERANCE    = int(os.getenv("STRIPE_WEBHOOK_TOLERANCE_SECONDS", "300"))
-STRIPE_TAX_ENABLED          = os.getenv("STRIPE_TAX_ENABLED", "true").lower() == "true"
+# SECURITY FIX: Migrate from os.getenv() to centralized Settings object
+_settings = get_settings()
+
+STRIPE_SECRET_KEY           = _settings.stripe_secret_key
+STRIPE_PUBLISHABLE_KEY      = _settings.get_env("STRIPE_PUBLISHABLE_KEY", "")
+STRIPE_WEBHOOK_SECRET       = _settings.stripe_webhook_secret
+STRIPE_WEBHOOK_SECRET_PREV  = _settings.stripe_webhook_secret_prev
+STRIPE_WEBHOOK_TOLERANCE    = int(_settings.get_env("STRIPE_WEBHOOK_TOLERANCE_SECONDS", "300"))
+STRIPE_TAX_ENABLED          = _settings.get_env("STRIPE_TAX_ENABLED", "true").lower() == "true"
 
 # Stripe plan IDs mapped from our plan codes
 STRIPE_PLAN_MAP: dict[str, str] = {
-    "starter":    os.getenv("STRIPE_PLAN_ID_STARTER",    "price_starter"),
-    "pro":        os.getenv("STRIPE_PLAN_ID_PRO",        "price_pro"),
-    "team":       os.getenv("STRIPE_PLAN_ID_TEAM",       "price_team"),
-    "pro_plus":   os.getenv("STRIPE_PLAN_ID_TEAM",       os.getenv("STRIPE_PLAN_ID_PRO_PLUS", "price_team")),
-    "business":   os.getenv("STRIPE_PLAN_ID_BUSINESS",   "price_business"),
-    "enterprise": os.getenv("STRIPE_PLAN_ID_ENTERPRISE", "price_enterprise"),
+    "starter":    _settings.get_env("STRIPE_PLAN_ID_STARTER",    "price_starter"),
+    "pro":        _settings.get_env("STRIPE_PLAN_ID_PRO",        "price_pro"),
+    "team":       _settings.get_env("STRIPE_PLAN_ID_TEAM",       "price_team"),
+    "pro_plus":   _settings.get_env("STRIPE_PLAN_ID_TEAM",       _settings.get_env("STRIPE_PLAN_ID_PRO_PLUS", "price_team")),
+    "business":   _settings.get_env("STRIPE_PLAN_ID_BUSINESS",   "price_business"),
+    "enterprise": _settings.get_env("STRIPE_PLAN_ID_ENTERPRISE", "price_enterprise"),
 }
 
 

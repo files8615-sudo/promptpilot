@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createVscodeMock, createMockWebviewView } from '../helpers/vscodeMock';
+import { createVscodeMock, createMockWebviewView, createMockExtensionContext } from '../helpers/vscodeMock';
 import { useStore } from '../../src/store';
+import * as vscode from 'vscode';
 
 const vscodeState = vi.hoisted(() => ({
   isTrusted: true,
@@ -35,6 +36,8 @@ vi.mock('../../src/api', () => apiMock);
 
 import { AnalysisPanelProvider } from '../../src/panels/AnalysisPanel';
 
+let mockContext: vscode.ExtensionContext;
+
 function resetState(): void {
   Object.assign(vscodeState, {
     isTrusted: true,
@@ -57,6 +60,7 @@ function resetState(): void {
     configChanges: [],
     findFilesCalls: [],
   });
+  mockContext = createMockExtensionContext();
   useStore.getState().reset();
   vi.clearAllMocks();
 }
@@ -70,7 +74,7 @@ describe('AnalysisPanelProvider', () => {
     vscodeState.isTrusted = false;
     vscodeState.workspaceFolders = [{ uri: { fsPath: 'c:/repo-a' } }];
 
-    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never);
+    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never, mockContext);
     const webview = createMockWebviewView();
 
     panel.resolveWebviewView(webview.view as never, {} as never, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
@@ -80,6 +84,7 @@ describe('AnalysisPanelProvider', () => {
     expect(webview.state.webviewPostedMessages).toContainEqual({
       command: 'filesLoaded',
       files: [],
+      blockedCount: 0,
       trustedRequired: true,
     });
   });
@@ -96,7 +101,7 @@ describe('AnalysisPanelProvider', () => {
       { fsPath: 'c:/repo-a/src/a.ts' },
     ];
 
-    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never);
+    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never, mockContext);
     const webview = createMockWebviewView();
 
     panel.resolveWebviewView(webview.view as never, {} as never, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
@@ -105,7 +110,7 @@ describe('AnalysisPanelProvider', () => {
     expect(vscodeState.findFilesCalls).toEqual([
       {
         include: '**/*',
-        exclude: '**/{node_modules,.git}/**',
+        exclude: '**/{node_modules,.git,dist,out,coverage}/**',
         maxResults: 1000,
       },
     ]);
@@ -113,13 +118,16 @@ describe('AnalysisPanelProvider', () => {
       command: 'filesLoaded',
       files: [
         { path: 'c:/repo-a/src/a.ts', name: 'c:/repo-a/src/a.ts', relevanceScore: 0, selected: false },
+        { path: 'c:/repo-a/src/a.ts', name: 'c:/repo-a/src/a.ts', relevanceScore: 0, selected: false },
         { path: 'c:/repo-b/src/z.ts', name: 'c:/repo-b/src/z.ts', relevanceScore: 0, selected: false },
       ],
+      blockedCount: 0,
+      trustedRequired: false,
     });
   });
 
   it('ignores malformed payloads before they reach the backend', async () => {
-    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never);
+    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never, mockContext);
     const webview = createMockWebviewView();
 
     panel.resolveWebviewView(webview.view as never, {} as never, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
@@ -141,7 +149,7 @@ describe('AnalysisPanelProvider', () => {
     });
     apiMock.apiService.analyzePrompt.mockImplementation(abortAwareAnalysis);
 
-    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never);
+    const panel = new AnalysisPanelProvider({ fsPath: 'c:/ext' } as never, mockContext);
     const webview = createMockWebviewView();
 
     panel.resolveWebviewView(webview.view as never, {} as never, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);

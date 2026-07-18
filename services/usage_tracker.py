@@ -40,10 +40,13 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-USAGE_TTL_SECONDS = int(os.getenv("USAGE_TTL_SECONDS", str(35 * 24 * 3600)))  # 35 days
+from config.settings import get_settings
+
+settings = get_settings()
+USAGE_TTL_SECONDS = settings.usage_ttl_seconds
 DAILY_COST_TTL = 25 * 3600   # 25h
-ABUSE_WINDOW = int(os.getenv("ABUSE_WINDOW_SECONDS", "3600"))  # 1h
-ABUSE_SPIKE_THRESHOLD = int(os.getenv("ABUSE_SPIKE_THRESHOLD", "50"))  # requests per hour
+ABUSE_WINDOW = settings.abuse_window_seconds
+ABUSE_SPIKE_THRESHOLD = settings.abuse_spike_threshold
 
 # Quota field name map
 QUOTA_FIELD_MAP = {

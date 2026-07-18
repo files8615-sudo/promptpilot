@@ -13,8 +13,8 @@ class RegionalResidencyPolicyController:
     transient caches, and distributed telemetry collectors.
     """
     def __init__(self, region: str = None) -> None:
-        # Default sovereign region is EU
-        self.region = region or os.getenv("SOVEREIGN_REGION", "EU")
+        from config.settings import get_settings
+        self.region = region or get_settings().sovereign_region
 
     def verify_destination(self, provider: str, endpoint: str) -> None:
         """

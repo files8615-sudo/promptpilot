@@ -23,7 +23,11 @@ elif DATABASE_READONLY_URL.startswith("postgresql://"):
 # statement_cache_size=0 is required when connecting via Supabase's pgbouncer
 # (which runs in transaction-pool mode and is incompatible with asyncpg's
 # prepared-statement cache, causing DuplicatePreparedStatementError).
-_ASYNCPG_CONNECT_ARGS = {"statement_cache_size": 0} if "pooler.supabase" in DATABASE_URL else {}
+# statement_cache_size=0 required for Supabase pgbouncer transaction-pool mode.
+# timeout=5 caps the TCP connect attempt so a missing PostgreSQL fails in 5s
+# instead of hanging for the OS default (~130s).
+_BASE_ASYNCPG_ARGS: dict = {"timeout": 5, "command_timeout": 10}
+_ASYNCPG_CONNECT_ARGS = {**_BASE_ASYNCPG_ARGS, "statement_cache_size": 0} if "pooler.supabase" in DATABASE_URL else _BASE_ASYNCPG_ARGS
 
 # Safe pool-size calculation.
 #
@@ -49,7 +53,7 @@ if not os.getenv("WEB_CONCURRENCY") and os.getenv("ENV", "").lower() in ("produc
         "Set WEB_CONCURRENCY explicitly in your deployment manifest to avoid "
         "incorrect connection pool sizing inside containers."
     )
-_db_max_conns  = int(os.getenv("SUPABASE_MAX_CONNECTIONS", "110"))  # Pro plan default with 10 headroom
+_db_max_conns  = int(os.getenv("SUPABASE_MAX_CONNECTIONS", "50"))  # Free tier: 60, Pro: 120 (10 reserved for admin)
 _reserve       = max(5, _db_max_conns // 10)                         # keep 10% free for admin/migrations
 _usable        = max(10, _db_max_conns - _reserve)
 
@@ -90,7 +94,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 # Read-replica engine for analytics / SELECT-heavy queries.
 # Falls back to the primary URL if DATABASE_READONLY_URL is not set.
-_ASYNCPG_READONLY_CONNECT_ARGS = {"statement_cache_size": 0} if "pooler.supabase" in DATABASE_READONLY_URL else {}
+_ASYNCPG_READONLY_CONNECT_ARGS = {**_BASE_ASYNCPG_ARGS, "statement_cache_size": 0} if "pooler.supabase" in DATABASE_READONLY_URL else _BASE_ASYNCPG_ARGS
 
 read_engine_kwargs = {}
 if "sqlite" not in DATABASE_READONLY_URL:
@@ -166,6 +170,12 @@ class User(Base):
     api_key = Column(String(255), unique=True, nullable=True)
     api_key_hash = Column(String(64), unique=True, nullable=True, index=True)  # SHA-256 hex; replaces plaintext api_key
     api_key_prefix = Column(String(12), nullable=True, index=True)  # prefix for fast lookup
+
+    # Privacy Hardening: Consent management
+    consent_ai_processing = Column(Boolean, default=True, nullable=False, comment="AI processing consent (onboarding)")
+    external_ai_enabled = Column(Boolean, default=True, nullable=False, comment="Allow external AI calls")
+    privacy_policy_version = Column(String(20), nullable=True, comment="Accepted privacy policy version")
+    terms_version = Column(String(20), nullable=True, comment="Accepted terms version")
 
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
@@ -321,6 +331,11 @@ class PromptAnalysis(OrgScopedMixin, Base):
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
+    # Privacy Hardening: Encrypted prompt storage (envelope encryption)
+    encrypted_raw_prompt = Column(JSON, nullable=True, comment="Envelope-encrypted raw_prompt")
+    encrypted_best_prompt = Column(JSON, nullable=True, comment="Envelope-encrypted best_prompt")
+    encryption_version = Column(String(10), nullable=True, server_default="v2", comment="Encryption version")
+
     # Relationships
     user = relationship("User", back_populates="analyses")
     feedbacks = relationship("UserFeedback", back_populates="analysis")
@@ -348,6 +363,10 @@ class Organization(OrgScopedMixin, Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(150), nullable=False)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    
+    # Privacy Hardening: Retention override
+    retention_override_days = Column(Integer, nullable=True, comment="Custom retention period")
+    
     created_at = Column(DateTime, default=utcnow)
 
 
@@ -357,6 +376,11 @@ class Workspace(OrgScopedMixin, Base):
     id = Column(Integer, primary_key=True, index=True)
     organization_id = Column(Integer, ForeignKey("organizations.id"), nullable=False)
     name = Column(String(150), nullable=False)
+    
+    # Privacy Hardening: Workspace privacy settings
+    privacy_mode = Column(String(32), default="standard", nullable=False, comment="standard|zero_retention|byok")
+    data_residency = Column(String(10), nullable=True, comment="US|EU|APAC")
+    
     created_at = Column(DateTime, default=utcnow)
 
 

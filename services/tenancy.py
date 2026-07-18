@@ -10,8 +10,9 @@ import hmac
 import os
 from typing import Optional
 
-# Use an application-wide namespace salt to avoid leaking raw tenant ids in storage keys
-_NAMESPACE_SALT = os.getenv("TENANT_NAMESPACE_SALT", "default-salt")
+from config.settings import get_settings
+
+_NAMESPACE_SALT = get_settings().tenant_namespace_salt
 
 
 def tenant_prefix(tenant_id: Optional[str]) -> str:

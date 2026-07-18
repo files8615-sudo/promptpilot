@@ -29,10 +29,15 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-SECRET_KEY             = os.getenv("JWT_SECRET_KEY", "change-me-in-production-minimum-32-chars!!")
+from config.settings import get_settings
+
+settings = get_settings()
+SECRET_KEY             = settings.jwt_secret_key or settings.secret_key
+if not SECRET_KEY or (settings.is_production and ("change-me" in SECRET_KEY or len(SECRET_KEY) < 32)):
+    raise ValueError("JWT_SECRET_KEY or SECRET_KEY must be secure and configured in production.")
 ALGORITHM              = "HS256"
-ACCESS_TOKEN_TTL       = int(os.getenv("ACCESS_TOKEN_TTL_SECONDS", "900"))          # 15 min
-NONCE_TTL              = ACCESS_TOKEN_TTL + 60                                        # slightly longer
+ACCESS_TOKEN_TTL       = settings.access_token_ttl_seconds
+NONCE_TTL              = ACCESS_TOKEN_TTL + 60
 ISSUER                 = "agentpromte"
 
 

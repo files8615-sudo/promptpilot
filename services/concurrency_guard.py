@@ -27,10 +27,12 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-# Configurable limits
-MAX_ACTIVE_REQUESTS = int(os.getenv("MAX_ACTIVE_REQUESTS", "2000"))
-MAX_ACTIVE_LLM_CALLS = int(os.getenv("MAX_ACTIVE_LLM_CALLS", "200"))
-COUNTER_TTL_SECONDS = int(os.getenv("CONCURRENCY_COUNTER_TTL", "120"))
+from config.settings import get_settings
+
+settings = get_settings()
+MAX_ACTIVE_REQUESTS = settings.max_active_requests
+MAX_ACTIVE_LLM_CALLS = settings.max_active_llm_calls
+COUNTER_TTL_SECONDS = settings.concurrency_counter_ttl
 
 # Redis keys
 _KEY_REQUESTS = "concurrency:active_requests"

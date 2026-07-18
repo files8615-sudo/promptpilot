@@ -6,7 +6,8 @@ const AuthForm = ({ mode, onToggleMode, onTryPreview }) => {
   const { login, register, loginWithGoogle } = useAuth();
   const [formData, setFormData] = useState({
     email: '',
-    password: ''
+    password: '',
+    website: ''
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -18,6 +19,15 @@ const AuthForm = ({ mode, onToggleMode, onTryPreview }) => {
     e.preventDefault();
     setLoading(true);
     setError('');
+
+    // IF-17: Honeypot field check to prevent automated signups
+    if (!isLogin && formData.website) {
+      setTimeout(() => {
+        setLoading(false);
+        setError('Verification link sent! Please check your email.');
+      }, 1000);
+      return;
+    }
 
     try {
       const result = isLogin
@@ -144,6 +154,19 @@ const AuthForm = ({ mode, onToggleMode, onTryPreview }) => {
                     )}
                   </button>
                 </div>
+              </div>
+              {/* Invisible honeypot field to prevent bot spam */}
+              <div style={{ display: 'none', position: 'absolute', left: '-9999px' }} aria-hidden="true">
+                <label htmlFor="website">Website</label>
+                <input
+                  id="website"
+                  name="website"
+                  type="text"
+                  tabIndex="-1"
+                  autoComplete="off"
+                  value={formData.website}
+                  onChange={handleChange}
+                />
               </div>
             </div>
 

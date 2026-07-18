@@ -8,7 +8,9 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-LINEAGE_STREAM_KEY = os.getenv("EXECUTION_LINEAGE_STREAM", "stream:execution_lineage")
+from config.settings import get_settings
+
+LINEAGE_STREAM_KEY = get_settings().execution_lineage_stream
 
 
 def _get_redis():

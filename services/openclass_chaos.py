@@ -48,12 +48,14 @@ from typing import Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-# ── Configuration ──────────────────────────────────────────────
-OPENCLASS_ENABLED = os.getenv("OPENCLASS_CHAOS_ENABLED", "0") == "1"
-OPENCLASS_INTERVAL_SEC = int(os.getenv("OPENCLASS_CHAOS_INTERVAL_SEC", "2400"))  # 40 min
-MAX_FAULTS_PER_RUN = int(os.getenv("OPENCLASS_MAX_FAULTS", "4"))
+from config.settings import get_settings
+
+settings = get_settings()
+OPENCLASS_ENABLED = settings.openclass_chaos_enabled
+OPENCLASS_INTERVAL_SEC = settings.openclass_chaos_interval_sec
+MAX_FAULTS_PER_RUN = settings.openclass_max_faults
 MAX_REPORT_HISTORY = 100
-MUTATION_RATE = float(os.getenv("OPENCLASS_MUTATION_RATE", "0.3"))  # 30% chance to mutate
+MUTATION_RATE = settings.openclass_mutation_rate
 
 
 @dataclass

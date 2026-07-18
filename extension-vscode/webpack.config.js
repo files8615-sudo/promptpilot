@@ -70,6 +70,7 @@ const config = {
     new webpack.DefinePlugin({
       'process.env.SENTRY_DSN': JSON.stringify(process.env.SENTRY_DSN || ''),
       'process.env.NODE_ENV':   JSON.stringify(isProd ? 'production' : 'development'),
+      'process.env.UNIVERSAL_AI_ALLOW_TOKEN_SIGNIN': JSON.stringify(process.env.UNIVERSAL_AI_ALLOW_TOKEN_SIGNIN || ''),
     }),
   ],
 

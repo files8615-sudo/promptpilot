@@ -15,26 +15,110 @@ import { securityGuard } from '../security/SecurityGuard';
 import { eventClient } from '../transport/EventClient';
 import { logStructured } from '../utils/logger';
 import type { AnalysisPanelProvider } from '../panels/AnalysisPanel';
+import { pipelineOrchestrator } from '../pipeline/PipelineOrchestrator';
+import { repositoryIntelligence } from '../pipeline/RepositoryIntelligence';
+import { contextHeatmapView } from '../ui/ContextHeatmapView';
+import { createLiveCostGuard } from '../ui/LiveCostGuard';
+import type { StatusBarController } from '../core/StatusBarController';
+import { aiToolSender } from '../services/AiToolSender';
+import { useStore } from '../store';
 
 export interface CommandDeps {
   context: vscode.ExtensionContext;
   auth: AuthService;
   /** Nullable — provider registered separately after commands */
   analysisProvider: () => AnalysisPanelProvider | null;
+  statusBar?: StatusBarController;
 }
 
 export function registerCommands(deps: CommandDeps): vscode.Disposable {
-  const { auth, analysisProvider } = deps;
+  const { auth, analysisProvider, statusBar } = deps;
   const disposables: vscode.Disposable[] = [];
 
   function cmd(id: string, handler: (...args: unknown[]) => unknown): void {
     disposables.push(vscode.commands.registerCommand(id, handler));
   }
 
+  // ── PromptPilot: Optimize current prompt ───────────────────────────────────
+  // This is the primary user-facing action triggered by Live Cost Guard.
+  let _lastKnownPrompt = '';
+
+  const liveCostGuard = createLiveCostGuard((estimate) => {
+    statusBar?.showCostGuard(estimate);
+  });
+  // Inject statusBar so Phase 1 features (efficiency score, task success) can update it
+  if (statusBar) { liveCostGuard.statusBar = statusBar; }
+  disposables.push(liveCostGuard);
+
+  cmd('universal-ai.optimizeCurrentPrompt', async () => {
+    const editor = vscode.window.activeTextEditor;
+    const promptText = editor
+      ? (editor.selection.isEmpty ? editor.document.getText() : editor.document.getText(editor.selection))
+      : _lastKnownPrompt;
+
+    if (!promptText || promptText.length < 5) {
+      void vscode.window.showWarningMessage('PromptPilot: No prompt text found. Select text or open a prompt file.');
+      return;
+    }
+    _lastKnownPrompt = promptText;
+    await liveCostGuard.runOptimization(promptText);
+  });
+
+  // ── PromptPilot: Show Context Heatmap ─────────────────────────────────────
+  cmd('universal-ai.showContextHeatmap', async () => {
+    const editor = vscode.window.activeTextEditor;
+    const promptText = editor
+      ? (editor.selection.isEmpty ? editor.document.getText() : editor.document.getText(editor.selection))
+      : 'Show me what context PromptPilot would select';
+
+    const activeFile = editor
+      ? vscode.workspace.asRelativePath(editor.document.uri)
+      : undefined;
+
+    try {
+      const result = await pipelineOrchestrator.run({ rawPrompt: promptText, activeFile });
+
+      // ── Confidence gate ─────────────────────────────────────────────────
+      if (result.lowConfidence) {
+        void vscode.window.showWarningMessage(
+          `✦ PromptPilot: ${result.lowConfidence.message}`,
+          'Open More Files'
+        );
+        return;
+      }
+
+      contextHeatmapView.show(result);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`PromptPilot: Could not build context heatmap — ${String(err)}`);
+    }
+  });
+
+  // ── PromptPilot: Index repository ─────────────────────────────────────────
+  cmd('universal-ai.indexRepository', async () => {
+    void vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: '✦ PromptPilot: Building repository graph...', cancellable: false },
+      async () => {
+        await repositoryIntelligence.initialize();
+        void vscode.window.showInformationMessage(`✦ PromptPilot: Repository indexed — ${repositoryIntelligence.getFileCount()} files mapped`);
+      }
+    );
+  });
+
   // ── Open panel ─────────────────────────────────────────────────────────────
   cmd('universal-ai.openPanel', async () => {
     await vscode.commands.executeCommand('workbench.view.extension.universal-ai-sidebar');
   });
+
+  // ── Open panel and jump to a specific tab (Ctrl+8/9/0) ──────────────────
+  async function openPanelTab(tabId: 'roi' | 'score' | 'pro'): Promise<void> {
+    await vscode.commands.executeCommand('workbench.view.extension.universal-ai-sidebar');
+    // Give the webview 120ms to mount before sending the focusTab message
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+    analysisProvider()?.focusTab(tabId);
+  }
+  cmd('universal-ai.openPanel.roi',   () => openPanelTab('roi'));
+  cmd('universal-ai.openPanel.score', () => openPanelTab('score'));
+  cmd('universal-ai.openPanel.pro',   () => openPanelTab('pro'));
 
   // ── Open settings ──────────────────────────────────────────────────────────
   cmd('universal-ai.openSettings', () => {
@@ -164,7 +248,61 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable {
     securityChannel.show();
   });
 
-  // ── Refresh auth state in webview ─────────────────────────────────────────
+  // ── Phase 1: Send to AI Tool (One-Click Send) ────────────────────────────────
+  cmd('universal-ai.sendToClaude', async () => {
+    const optimized = useStore.getState().currentAnalysis?.optimizedPrompt;
+    if (!optimized) {
+      void vscode.window.showWarningMessage('PromptPilot: No optimized prompt ready. Run optimization first.');
+      return;
+    }
+    const result = await aiToolSender.send(optimized, 'claude');
+    logStructured('info', 'commands', 'sendToClaude', { method: result.method });
+  });
+
+  cmd('universal-ai.sendToChat', async () => {
+    const optimized = useStore.getState().currentAnalysis?.optimizedPrompt;
+    if (!optimized) {
+      void vscode.window.showWarningMessage('PromptPilot: No optimized prompt ready. Run optimization first.');
+      return;
+    }
+    const result = await aiToolSender.send(optimized);
+    logStructured('info', 'commands', 'sendToChat', { target: result.target });
+  });
+
+  // ── Phase 1: View Task Success Report ──────────────────────────────────────
+  cmd('universal-ai.viewTaskSuccessReport', () => {
+    const history = useStore.getState().taskSuccessHistory;
+    if (history.length === 0) {
+      void vscode.window.showInformationMessage(
+        'PromptPilot: No task success data yet. Send an optimized prompt and complete the task to see your report.',
+      );
+      return;
+    }
+    const latest = history[0];
+    const lines = [
+      `Task Success Report (${new Date(latest.ts).toLocaleTimeString()})`,
+      `Overall: ${latest.successPct}%`,
+      latest.errorsCleared      ? '✓ Compiler errors cleared'      : '✗ Compiler errors remain',
+      latest.testsPassed === true  ? '✓ Tests passed'
+        : latest.testsPassed === false ? '✗ Tests failed' : '— No tests detected',
+      latest.buildSucceeded === true  ? '✓ Build succeeded'
+        : latest.buildSucceeded === false ? '✗ Build failed' : '— No build detected',
+      latest.oneRequest ? '✓ Completed in 1 AI request' : '⚠ Required retry',
+      `Saved: $${latest.costSavedUsd.toFixed(4)}`,
+      `Context: ${latest.filesAnalyzed} files analyzed`,
+    ];
+    const channel = vscode.window.createOutputChannel('PromptPilot — Task Success');
+    channel.clear();
+    for (const line of lines) { channel.appendLine(line); }
+    channel.show();
+    disposables.push(channel);
+  });
+
+  // ── Phase 1: Detect AI tools + init TaskSuccessMonitor on activation ───────
+  // Run detection now so the first One-Click Send has no delay
+  aiToolSender.detect();
+
+  // ── Refresh auth state in webview ───────────────────────────────────────────
   // Listen for auth changes and notify webview.
   // Also handles 'openBilling' messages from the webview panel (Req 2 P0).
   disposables.push(

@@ -216,7 +216,7 @@ const SubscriptionManager = ({ darkMode, currentPlan }) => {
           await new Promise((r) => setTimeout(r, delays[i] * 1000));
           if (signal?.aborted || confirmed.value) { resolve('aborted-or-done'); return; }
           try {
-            const resp = await api.get('/user/subscription', { signal });
+            const resp = await api.get('/api/v1/user/subscription', { signal });
             if (resp.data?.plan_code === planCode) {
               resolve('poll-confirmed');
               return;
@@ -268,7 +268,7 @@ const SubscriptionManager = ({ darkMode, currentPlan }) => {
 
     try {
       const origin = window.location.origin;
-      const { data } = await api.post('/api/billing/checkout-session', {
+      const { data } = await api.post('/api/v1/billing/checkout-session', {
         provider: useStripe ? 'stripe' : 'razorpay',
         plan_code: planCode,
         country: billingCountry,

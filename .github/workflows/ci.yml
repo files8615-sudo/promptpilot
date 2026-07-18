@@ -72,14 +72,71 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
       - name: Install backend deps
-        run: pip install -r requirements.txt -r requirements-observability.txt pytest
+        run: pip install -r requirements.txt -r requirements-observability.txt pytest ruff mypy pip-audit bandit[toml]
+
+      # ── Gate 1: Environment Validation ─────────────────────────────────────
+      - name: Validate Environment Configuration
+        run: python scripts/validate_env.py --env-file .env.example
+
+      # ── Gate 2: Ruff Linter (fast, replaces flake8+isort+pyupgrade) ────────
+      - name: Lint with ruff
+        run: |
+          ruff check . \
+            --exclude .venv,tests,alembic,node_modules \
+            --output-format github
+        # Ruff exits 1 on any finding — this is a hard gate.
+
+      # ── Gate 3: Mypy Type Checking ──────────────────────────────────────────
+      - name: Type-check with mypy
+        run: |
+          mypy config/ auth.py routers/ \
+            --ignore-missing-imports \
+            --no-error-summary \
+            --pretty
+        continue-on-error: true   # Type coverage is improving; not a hard gate yet
+
+      # ── Gate 4: Bandit SAST (hard-fail on HIGH/CRITICAL) ───────────────────
+      - name: Run Bandit (hard-fail on HIGH)
+        run: |
+          bandit -r . \
+            --exclude .venv,tests,alembic \
+            --severity-level high \
+            --confidence-level high \
+            -f txt
+        # Exit 1 on HIGH/CRITICAL findings — no continue-on-error
+
+      # ── Gate 5: Dependency CVE Audit (hard-fail on CRITICAL/HIGH) ──────────
+      - name: Audit dependencies (pip-audit)
+        run: |
+          pip-audit \
+            -r requirements.txt \
+            -f json \
+            -o pip-audit.json \
+            --ignore-vuln GHSA-w3h3-4rj7-4ph4
+          # Check for CRITICAL or HIGH findings and fail build
+          python - <<'PYEOF'
+          import json, sys
+          with open("pip-audit.json") as f:
+              data = json.load(f)
+          vulns = [v for dep in data.get("dependencies", []) for v in dep.get("vulns", [])]
+          critical_high = [v for v in vulns if v.get("severity", "").upper() in ("CRITICAL", "HIGH")]
+          if critical_high:
+              print(f"FAIL: {len(critical_high)} CRITICAL/HIGH CVEs found:")
+              for v in critical_high:
+                  print(f"  - {v['id']}: {v.get('description', '')[:80]}")
+              sys.exit(1)
+          print(f"OK: No CRITICAL/HIGH CVEs in {len(vulns)} total findings.")
+          PYEOF
+
+      # ── Gate 6: Initialize DB and stamp Alembic ─────────────────────────────
       - name: Initialize DB and stamp Alembic
         env:
           SECRET_KEY: test-secret-key-for-ci-min-32-characters
           DATABASE_URL: sqlite:///./test_prompt_intelligence.db
         run: |
-          cat << 'EOF' > run_init.py
+          cat <<'EOF' > run_init.py
           import asyncio
           from database.models import Base, engine
           async def main():
@@ -89,6 +146,8 @@ jobs:
           EOF
           python run_init.py
           alembic stamp head
+
+      # ── Gate 7: Test Suite ──────────────────────────────────────────────────
       - name: Run backend tests
         timeout-minutes: 5
         env:
@@ -115,6 +174,24 @@ jobs:
             tests/security \
             tests/red_team \
             -q --tb=line
+
+      # ── Gate 8: SBOM Generation ─────────────────────────────────────────────
+      - name: Generate SBOM
+        run: |
+          pip install cyclonedx-bom
+          cyclonedx-py requirements requirements.txt -o sbom.json --format json
+        continue-on-error: true   # Non-blocking; artifact uploaded for audit trail
+
+      - name: Upload security/SBOM artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-security-${{ github.sha }}
+          path: |
+            pip-audit.json
+            sbom.json
+          retention-days: 90
+
 
   frontend:
     runs-on: ubuntu-latest

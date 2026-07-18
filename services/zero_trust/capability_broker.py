@@ -23,8 +23,10 @@ from typing import List, Optional
 
 logger = logging.getLogger(__name__)
 
-_BROKER_SECRET = os.getenv("CAPABILITY_BROKER_SECRET", "")
-_TOKEN_TTL_SECONDS = int(os.getenv("CAPABILITY_TOKEN_TTL", "300"))  # 5 min
+from config.settings import get_settings
+
+_BROKER_SECRET = get_settings().capability_broker_secret
+_TOKEN_TTL_SECONDS = get_settings().capability_token_ttl
 
 # Capabilities ordered by sensitivity (ascending)
 ALL_CAPABILITIES = [

@@ -16,7 +16,8 @@ def setup_distributed_tracing(app):
     Initialize OpenTelemetry distributed tracing across the platform.
     Instruments FastAPI, outbound HTTP requests, and Redis.
     """
-    if os.getenv("ENABLE_TRACING", "0") == "1":
+    from config.settings import get_settings
+    if get_settings().enable_tracing:
         provider = TracerProvider()
         
         # Replace ConsoleSpanExporter with OTLPSpanExporter to Jaeger/Tempo in production
