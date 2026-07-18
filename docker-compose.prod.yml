@@ -1,8 +1,10 @@
 # docker-compose.prod.yml
 # Production override for DigitalOcean deployment with external Supabase + Upstash.
 #
-# Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api worker-fast worker-heavy worker-optimization
+# Usage (always use --env-file so interpolation variables are satisfied):
+#   docker compose --env-file .env.production \
+#     -f docker-compose.yml -f docker-compose.prod.yml \
+#     up -d api worker-fast worker-heavy worker-optimization
 #
 # This override:
 #   - Disables local db/pgbouncer/redis services (using Supabase + Upstash instead)
@@ -18,7 +20,7 @@ services:
     env_file:
       - .env.production
     ports:
-      - "127.0.0.1:8000:8000"    # Only Nginx can reach this; not public
+      - "127.0.0.1:8000:8000"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -44,15 +46,13 @@ services:
     restart: unless-stopped
 
   # ── Disabled local services (using Supabase + Upstash in production) ─────────
-  # These overrides satisfy Docker's variable interpolation without starting
-  # the services. Profiles ensure they never actually run.
+  # profiles: local-only prevents them from starting.
+  # environment overrides satisfy Docker's :? interpolation during config parsing.
   db:
     profiles:
       - local-only
     environment:
       POSTGRES_PASSWORD: "not-used-in-production"
-      POSTGRES_DB: "not-used-in-production"
-      POSTGRES_USER: "not-used-in-production"
 
   pgbouncer:
     profiles:
@@ -64,13 +64,11 @@ services:
   redis-queue:
     profiles:
       - local-only
-    command: redis-server
     environment:
       REDIS_PASSWORD: "not-used-in-production"
 
   redis-cache:
     profiles:
       - local-only
-    command: redis-server
     environment:
       REDIS_PASSWORD: "not-used-in-production"
