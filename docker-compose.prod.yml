@@ -44,18 +44,33 @@ services:
     restart: unless-stopped
 
   # ── Disabled local services (using Supabase + Upstash in production) ─────────
+  # These overrides satisfy Docker's variable interpolation without starting
+  # the services. Profiles ensure they never actually run.
   db:
     profiles:
-      - local-only          # Won't start unless --profile local-only is passed
+      - local-only
+    environment:
+      POSTGRES_PASSWORD: "not-used-in-production"
+      POSTGRES_DB: "not-used-in-production"
+      POSTGRES_USER: "not-used-in-production"
 
   pgbouncer:
     profiles:
       - local-only
+    environment:
+      DATABASE_URL: "not-used-in-production"
+      POSTGRES_PASSWORD: "not-used-in-production"
 
   redis-queue:
     profiles:
       - local-only
+    command: redis-server
+    environment:
+      REDIS_PASSWORD: "not-used-in-production"
 
   redis-cache:
     profiles:
       - local-only
+    command: redis-server
+    environment:
+      REDIS_PASSWORD: "not-used-in-production"
