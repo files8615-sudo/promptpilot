@@ -1,0 +1,61 @@
+# docker-compose.prod.yml
+# Production override for DigitalOcean deployment with external Supabase + Upstash.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api worker-fast worker-heavy worker-optimization
+#
+# This override:
+#   - Disables local db/pgbouncer/redis services (using Supabase + Upstash instead)
+#   - Binds API port to 127.0.0.1 only (Nginx handles public traffic)
+#   - Adds healthcheck to API container
+#   - Sets restart: unless-stopped on all services
+#   - Reads secrets from .env.production
+
+services:
+
+  # ── API ─────────────────────────────────────────────────────────────────────
+  api:
+    env_file:
+      - .env.production
+    ports:
+      - "127.0.0.1:8000:8000"    # Only Nginx can reach this; not public
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # ── Workers ──────────────────────────────────────────────────────────────────
+  worker-fast:
+    env_file:
+      - .env.production
+    restart: unless-stopped
+
+  worker-heavy:
+    env_file:
+      - .env.production
+    restart: unless-stopped
+
+  worker-optimization:
+    env_file:
+      - .env.production
+    restart: unless-stopped
+
+  # ── Disabled local services (using Supabase + Upstash in production) ─────────
+  db:
+    profiles:
+      - local-only          # Won't start unless --profile local-only is passed
+
+  pgbouncer:
+    profiles:
+      - local-only
+
+  redis-queue:
+    profiles:
+      - local-only
+
+  redis-cache:
+    profiles:
+      - local-only
