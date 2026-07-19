@@ -1,10 +1,10 @@
 # docker-compose.local.yml
-# Local-development override: adds startup ordering for workers against the
-# local redis-queue and db containers defined in docker-compose.yml.
+# Local-development override: adds startup ordering and env_file for services
+# against the local redis-queue and db containers defined in docker-compose.yml.
 #
-# Do NOT use this file in production. Production workers connect to
-# Upstash Redis and Supabase (external, managed services) — no local
-# redis-queue or db containers exist in that environment.
+# Do NOT use this file in production. Production services connect to
+# Upstash Redis and Supabase (external, managed) — no local infra containers
+# exist, and .env.docker does not exist on the production server.
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
@@ -15,6 +15,8 @@
 services:
 
   api:
+    env_file:
+      - .env.docker
     depends_on:
       db:
         condition: service_healthy
@@ -24,6 +26,8 @@ services:
         condition: service_started
 
   worker-fast:
+    env_file:
+      - .env.docker
     depends_on:
       db:
         condition: service_healthy
@@ -31,6 +35,8 @@ services:
         condition: service_started
 
   worker-heavy:
+    env_file:
+      - .env.docker
     depends_on:
       db:
         condition: service_healthy
@@ -38,6 +44,8 @@ services:
         condition: service_started
 
   worker-optimization:
+    env_file:
+      - .env.docker
     depends_on:
       db:
         condition: service_healthy

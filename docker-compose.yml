@@ -99,8 +99,9 @@ services:
       - "8000:8000"
     # No depends_on here — local startup ordering is in docker-compose.local.yml.
     # Production uses Supabase (DB) and Upstash (Redis) — no local infra containers.
-    env_file:
-      - .env.docker
+    # env_file is supplied per-environment:
+    #   Local dev  → docker-compose.local.yml  (env_file: .env.docker)
+    #   Production → docker-compose.prod.yml   (env_file: .env.production)
     environment:
       # ── LLM Provider Keys ─────────────────────────────────────────────────
       # Optional: missing key → provider disabled at startup (warn-and-disable).
@@ -152,8 +153,7 @@ services:
     command: python scripts/run_v2_worker.py --queue fast
     # No depends_on here — local startup ordering is in docker-compose.local.yml.
     # Production uses Upstash Redis (external); no local redis-queue container exists.
-    env_file:
-      - .env.docker
+    # env_file supplied per-environment via override files (see comment in api service).
 
   worker-heavy:
     build:
@@ -161,8 +161,7 @@ services:
       dockerfile: Dockerfile.worker
     command: python scripts/run_v2_worker.py --queue heavy
     # No depends_on here — local startup ordering is in docker-compose.local.yml.
-    env_file:
-      - .env.docker
+    # env_file supplied per-environment via override files.
 
   worker-optimization:
     build:
@@ -170,8 +169,7 @@ services:
       dockerfile: Dockerfile.worker
     command: python scripts/run_v2_worker.py --queue optimization
     # No depends_on here — local startup ordering is in docker-compose.local.yml.
-    env_file:
-      - .env.docker
+    # env_file supplied per-environment via override files.
 
 volumes:
   pgdata:
