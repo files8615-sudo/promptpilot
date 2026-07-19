@@ -20,14 +20,21 @@ elif DATABASE_READONLY_URL.startswith("postgresql://"):
     DATABASE_READONLY_URL = DATABASE_READONLY_URL.replace("postgresql://", "postgresql+asyncpg://")
 
 # Primary read-write engine.
-# statement_cache_size=0 is required when connecting via Supabase's pgbouncer
-# (which runs in transaction-pool mode and is incompatible with asyncpg's
-# prepared-statement cache, causing DuplicatePreparedStatementError).
-# statement_cache_size=0 required for Supabase pgbouncer transaction-pool mode.
-# timeout=5 caps the TCP connect attempt so a missing PostgreSQL fails in 5s
-# instead of hanging for the OS default (~130s).
-_BASE_ASYNCPG_ARGS: dict = {"timeout": 5, "command_timeout": 10}
-_ASYNCPG_CONNECT_ARGS = {**_BASE_ASYNCPG_ARGS, "statement_cache_size": 0} if "pooler.supabase" in DATABASE_URL else _BASE_ASYNCPG_ARGS
+# Supabase transaction pooler (pgbouncer/Supavisor, port 6543) is incompatible
+# with asyncpg's prepared-statement cache. Two parameters are required:
+#   - prepared_statement_cache_size=0  : asyncpg 0.28+ name for statement_cache_size
+#   - prepare_threshold=None           : fully disables protocol-level prepared stmts
+# Both are needed because SQLAlchemy 2.0's dialect.initialize() fires a SELECT
+# before the user-level cache setting takes effect.
+# timeout=30 covers Supabase cold-start / SSL handshake latency (was 5s — too short).
+_BASE_ASYNCPG_ARGS: dict = {"timeout": 30, "command_timeout": 30}
+_SUPABASE_POOLER_ARGS: dict = {
+    **_BASE_ASYNCPG_ARGS,
+    "prepared_statement_cache_size": 0,  # asyncpg 0.28+ (replaces statement_cache_size)
+    "prepare_threshold": None,            # fully disable prepared statements (asyncpg 0.28+)
+    "statement_cache_size": 0,            # asyncpg <0.28 compat shim (no-op on newer)
+}
+_ASYNCPG_CONNECT_ARGS = _SUPABASE_POOLER_ARGS if "pooler.supabase" in DATABASE_URL else _BASE_ASYNCPG_ARGS
 
 # Safe pool-size calculation.
 #
@@ -94,7 +101,7 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 # Read-replica engine for analytics / SELECT-heavy queries.
 # Falls back to the primary URL if DATABASE_READONLY_URL is not set.
-_ASYNCPG_READONLY_CONNECT_ARGS = {**_BASE_ASYNCPG_ARGS, "statement_cache_size": 0} if "pooler.supabase" in DATABASE_READONLY_URL else _BASE_ASYNCPG_ARGS
+_ASYNCPG_READONLY_CONNECT_ARGS = _SUPABASE_POOLER_ARGS if "pooler.supabase" in DATABASE_READONLY_URL else _BASE_ASYNCPG_ARGS
 
 read_engine_kwargs = {}
 if "sqlite" not in DATABASE_READONLY_URL:
