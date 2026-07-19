@@ -450,7 +450,7 @@ async def lifespan(app: FastAPI):
                     "processed_webhooks": ["id", "provider", "event_id", "status", "payload", "error_msg", "created_at", "updated_at"],
                     "billing_outbox": ["id", "request_id", "aggregate_type", "entry_json", "created_at", "processed_at", "retry_count", "last_error", "org_id"],
                     "plans": ["id", "code", "name", "active"],
-                    "subscriptions": ["id", "user_id", "plan_id", "status"],
+                    "subscriptions": ["id", "user_id", "plan_id", "active"],
                 }
                 
                 missing_schema = {}
