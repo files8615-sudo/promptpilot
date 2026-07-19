@@ -1,8 +1,8 @@
-﻿"""
+"""
 Add GDPR deletion audit log table and prompt templates with versioning.
 
 Revision ID: 0023_gdpr_and_prompt_templates
-Revises: 0022_p13_p14_p15_schemas
+Revises: 0022_p13p14p15
 Create Date: 2026-07-01
 """
 from alembic import op
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 
 # revision identifiers
 revision = '0023_gdpr_and_prompt_templates'
-down_revision = '0022_p13_p14_p15_schemas'
+down_revision = '0022_p13p14p15'
 branch_labels = None
 depends_on = None
 
