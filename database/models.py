@@ -21,18 +21,15 @@ elif DATABASE_READONLY_URL.startswith("postgresql://"):
 
 # Primary read-write engine.
 # Supabase transaction pooler (pgbouncer/Supavisor, port 6543) is incompatible
-# with asyncpg's prepared-statement cache. Two parameters are required:
-#   - prepared_statement_cache_size=0  : asyncpg 0.28+ name for statement_cache_size
-#   - prepare_threshold=None           : fully disables protocol-level prepared stmts
-# Both are needed because SQLAlchemy 2.0's dialect.initialize() fires a SELECT
-# before the user-level cache setting takes effect.
-# timeout=30 covers Supabase cold-start / SSL handshake latency (was 5s — too short).
+# with asyncpg's prepared-statement cache. The correct fix is statement_cache_size=0
+# which disables asyncpg's internal prepared statement cache.
+# NOTE: prepare_threshold / prepared_statement_cache_size are NOT valid asyncpg.connect()
+# kwargs and will cause TypeError — only statement_cache_size=0 works here.
+# timeout=30 covers Supabase cold-start / SSL handshake latency.
 _BASE_ASYNCPG_ARGS: dict = {"timeout": 30, "command_timeout": 30}
 _SUPABASE_POOLER_ARGS: dict = {
     **_BASE_ASYNCPG_ARGS,
-    "prepared_statement_cache_size": 0,  # asyncpg 0.28+ (replaces statement_cache_size)
-    "prepare_threshold": None,            # fully disable prepared statements (asyncpg 0.28+)
-    "statement_cache_size": 0,            # asyncpg <0.28 compat shim (no-op on newer)
+    "statement_cache_size": 0,  # disables asyncpg prepared statement cache for pgbouncer compat
 }
 _ASYNCPG_CONNECT_ARGS = _SUPABASE_POOLER_ARGS if "pooler.supabase" in DATABASE_URL else _BASE_ASYNCPG_ARGS
 
