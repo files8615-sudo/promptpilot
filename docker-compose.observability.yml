@@ -1,4 +1,3 @@
-version: "3.9"
 
 # PromptPilot Observability Stack
 # ================================
@@ -40,7 +39,7 @@ services:
       - ./alerting/alert_rules.yaml:/etc/prometheus/alert_rules.yaml:ro
       - prometheus_data:/prometheus
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     networks:
       - obs-net
     healthcheck:
@@ -62,7 +61,7 @@ services:
       - ./alerting/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
       - alertmanager_data:/alertmanager
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
     networks:
       - obs-net
     environment:
@@ -82,11 +81,11 @@ services:
       - ./observability/tempo-config.yaml:/etc/tempo/tempo-config.yaml:ro
       - tempo_data:/tmp/tempo
     ports:
-      - "3200:3200"   # Tempo HTTP
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
-      - "6831:6831/udp" # Jaeger Thrift compact
-      - "14268:14268" # Jaeger Thrift HTTP
+      - "127.0.0.1:3200:3200"   # Tempo HTTP
+      - "127.0.0.1:4317:4317"   # OTLP gRPC
+      - "127.0.0.1:4318:4318"   # OTLP HTTP
+      - "127.0.0.1:6831:6831/udp" # Jaeger Thrift compact
+      - "127.0.0.1:14268:14268" # Jaeger Thrift HTTP
     networks:
       - obs-net
     healthcheck:
@@ -105,7 +104,7 @@ services:
       - ./observability/loki-config.yaml:/etc/loki/loki-config.yaml:ro
       - loki_data:/tmp/loki
     ports:
-      - "3100:3100"
+      - "127.0.0.1:3100:3100"
     networks:
       - obs-net
     healthcheck:
@@ -147,7 +146,7 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./dashboards/observability:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     networks:
       - obs-net
     depends_on:

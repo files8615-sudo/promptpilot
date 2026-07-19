@@ -23,24 +23,23 @@ services:
       retries: 3
       start_period: 40s
 
-  # ── Workers (depends_on cleared — using external Upstash Redis) ──────────────
+  # ── Workers (Upstash Redis — external, no local redis-queue container) ─────────
+  # No depends_on needed: the base file carries none, and production has no
+  # local infrastructure services to wait for.
   worker-fast:
     env_file:
       - .env.production
     restart: unless-stopped
-    depends_on: {}
 
   worker-heavy:
     env_file:
       - .env.production
     restart: unless-stopped
-    depends_on: {}
 
   worker-optimization:
     env_file:
       - .env.production
     restart: unless-stopped
-    depends_on: {}
 
   # ── Disabled local services ───────────────────────────────────────────────────
   # profiles: local-only prevents startup.

@@ -97,10 +97,8 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
-    depends_on:
-      - redis-queue
-      - redis-cache
-      - db
+    # No depends_on here — local startup ordering is in docker-compose.local.yml.
+    # Production uses Supabase (DB) and Upstash (Redis) — no local infra containers.
     env_file:
       - .env.docker
     environment:
@@ -152,9 +150,8 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     command: python scripts/run_v2_worker.py --queue fast
-    depends_on:
-      - redis-queue
-      - db
+    # No depends_on here — local startup ordering is in docker-compose.local.yml.
+    # Production uses Upstash Redis (external); no local redis-queue container exists.
     env_file:
       - .env.docker
 
@@ -163,9 +160,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     command: python scripts/run_v2_worker.py --queue heavy
-    depends_on:
-      - redis-queue
-      - db
+    # No depends_on here — local startup ordering is in docker-compose.local.yml.
     env_file:
       - .env.docker
 
@@ -174,9 +169,7 @@ services:
       context: .
       dockerfile: Dockerfile.worker
     command: python scripts/run_v2_worker.py --queue optimization
-    depends_on:
-      - redis-queue
-      - db
+    # No depends_on here — local startup ordering is in docker-compose.local.yml.
     env_file:
       - .env.docker
 
