@@ -15,6 +15,20 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
+    command: >
+      gunicorn api:app
+      --workers 2
+      --worker-class uvicorn.workers.UvicornWorker
+      --bind 0.0.0.0:8000
+      --timeout 90
+      --graceful-timeout 30
+      --keep-alive 5
+      --backlog 2048
+      --max-requests 2000
+      --max-requests-jitter 400
+      --worker-connections 1000
+      --log-level warning
+      --access-logfile -
     depends_on: {}          # remove dependency on local db/redis
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; req = urllib.request.Request('http://127.0.0.1:8000/health', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(req)"]
