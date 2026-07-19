@@ -95,8 +95,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
     # No depends_on here — local startup ordering is in docker-compose.local.yml.
     # Production uses Supabase (DB) and Upstash (Redis) — no local infra containers.
     # env_file is supplied per-environment:
