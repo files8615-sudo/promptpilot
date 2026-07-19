@@ -17,7 +17,7 @@ services:
     restart: unless-stopped
     depends_on: {}          # remove dependency on local db/redis
     healthcheck:
-      test: ["CMD", "curl", "-f", "-H", "X-Forwarded-Proto: https", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; req = urllib.request.Request('http://localhost:8000/health', headers={'X-Forwarded-Proto': 'https'}); urllib.request.urlopen(req)"]
       interval: 30s
       timeout: 10s
       retries: 3
