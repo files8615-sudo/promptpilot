@@ -41,6 +41,17 @@ services:
       - .env.production
     restart: unless-stopped
 
+  # ── Local Production Redis ──────────────────────────────────────────────────
+  redis:
+    image: redis:7
+    command: >
+      redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
+    volumes:
+      - redis-prod-data:/data
+    restart: unless-stopped
+
   # ── Disabled local services ───────────────────────────────────────────────────
   # profiles: local-only prevents startup.
   # environment blocks satisfy Docker's :? interpolation during config parsing.
@@ -68,3 +79,6 @@ services:
       - local-only
     environment:
       REDIS_PASSWORD: "not-used-in-production"
+
+volumes:
+  redis-prod-data:
