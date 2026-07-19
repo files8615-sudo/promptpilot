@@ -225,3 +225,29 @@ def add_approved_domain(domain: str) -> None:
     if domain not in APPROVED_DOMAINS:
         APPROVED_DOMAINS.append(domain)
         logger.info("Added approved domain: %s", domain)
+
+
+class GovernedHTTPClientFactory:
+    """
+    Governed client factory to build secured httpx client instances.
+    Exposes a clean interface that avoids global monkeypatching side effects.
+    """
+    @staticmethod
+    def create_async_client(*args, **kwargs) -> httpx.AsyncClient:
+        """Create an async httpx client configured with SSRF-safe transports and policy controls."""
+        if "transport" not in kwargs or kwargs["transport"] is None:
+            kwargs["transport"] = SSRFSafeAsyncTransport()
+        # Default timeouts and limits for resilience
+        if "timeout" not in kwargs:
+            kwargs["timeout"] = httpx.Timeout(30.0, connect=5.0)
+        return httpx.AsyncClient(*args, **kwargs)
+
+    @staticmethod
+    def create_sync_client(*args, **kwargs) -> httpx.Client:
+        """Create a synchronous httpx client configured with SSRF-safe transports."""
+        if "transport" not in kwargs or kwargs["transport"] is None:
+            kwargs["transport"] = SSRFSafeSyncTransport()
+        if "timeout" not in kwargs:
+            kwargs["timeout"] = httpx.Timeout(30.0, connect=5.0)
+        return httpx.Client(*args, **kwargs)
+
