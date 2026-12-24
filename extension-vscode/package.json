@@ -4,9 +4,13 @@
   "description": "Enterprise-grade AI runtime operating console: observe, govern, route, secure, optimize, and audit your AI infrastructure from VS Code.",
   "version": "2.0.0",
   "publisher": "promptpilot",
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/promptpilot/promptpilot-vscode"
+    "url": "https://github.com/files8615-sudo/promptpilot"
+  },
+  "bugs": {
+    "url": "https://github.com/files8615-sudo/promptpilot/issues"
   },
   "engines": {
     "vscode": "^1.85.0"

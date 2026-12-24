@@ -1,17 +1,19 @@
-## Description
-Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context.
+## Problem and scope
 
-## Type of change
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] Database Schema Migration (requires Expand & Contract protocol)
+Link the issue, describe the observable problem and explain what changes for the user. For vulnerabilities, follow [SECURITY.md](https://github.com/files8615-sudo/promptpilot/blob/main/SECURITY.md) before posting details.
 
-## Governance Checklist:
-*Please check all applicable boxes before requesting a review from CODEOWNERS.*
+## Evidence
 
-- [ ] **Backward Compatibility:** I have verified this change does not break the `ControlPlane` API contract. If it does, I have updated `sdk/schemas/registry.json` and bumped the semantic version.
-- [ ] **Telemetry Verification:** If adding a new feature, I have ensured relevant telemetry is emitted to `ops-core` without blocking the fast-path routing engine.
-- [ ] **Rollback Plan:** I have tested this change against the `ops rollback` command to ensure the system can safely revert if anomalous latency spikes occur post-deployment.
-- [ ] **Data Residency:** If handling user data, I have verified it respects the `FederationCoordinator` boundaries and does not leak cross-region.
-- [ ] **ADR Required:** If this represents a significant architectural shift, I have created a new Architecture Decision Record in `docs/adr/`.
+- Revision, component and runtime
+- Reproduction and behavior before the change
+- Commands run, results and any failures or skipped checks
+
+## Risk and recovery
+
+Describe affected data, API or configuration changes, compatibility and rollback steps. For changes to access control, include the denied case and the workspace boundary tested.
+
+## Review checklist
+
+- [ ] I reviewed the diff for secrets, private data and unrelated generated files.
+- [ ] I added or updated regression coverage, or explained why it does not apply.
+- [ ] I documented setup changes and the source and terms of any new third-party material.

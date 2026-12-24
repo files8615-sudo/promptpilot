@@ -10,7 +10,7 @@
 
 - [ ] **Groq API Key**
   - [ ] Go to https://console.groq.com/keys
-  - [ ] Delete key: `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`
+  - [ ] Delete key: `<REDACTED_GROQ_API_KEY>aB3A1mN8m`
   - [ ] Generate new key
   - [ ] Store in Vault: `vault kv put secret/prompt-intel/groq api_key="NEW_KEY"`
   - [ ] Verify: `curl -H "Authorization: Bearer NEW_KEY" https://api.groq.com/openai/v1/models`

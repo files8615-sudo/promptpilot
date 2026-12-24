@@ -1,6 +1,7 @@
 {
   "name": "prompt-intel-enterprise-console",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev",

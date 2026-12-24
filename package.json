@@ -1,6 +1,7 @@
 {
   "name": "agent-promte-root-tools",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "e2e:frontend": "node ./scripts/run_frontend_e2e.mjs"
   },
