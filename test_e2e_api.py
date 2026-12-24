@@ -1,34 +1,42 @@
+"""Manual smoke test against a local API. Importing this module performs no I/O."""
+
+import os
+
 import httpx
-import json
 
-token = 'eyJhbGciOiJFUzI1NiIsImtpZCI6ImU5NmFlYjA4LTQyYmQtNDU4MS1hYmU5LWNhNjk2ZjUwY2ZhNiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL3RhY3hjbmdwcXdsd25jcXd5amhoLnN1cGFiYXNlLmNvL2F1dGgvdjEiLCJzdWIiOiJjZDY4ZmU5My05ODFlLTQ1MzQtODhkMS02YmQ2ODZiNWI1YTEiLCJhdWQiOiJhdXRoZW50aWNhdGVkIiwiZXhwIjoxNzc2NzAyMjMwLCJpYXQiOjE3NzY2OTg2MzAsImVtYWlsIjoibG9hZHRlc3RAZXhhbXBsZS5jb20iLCJwaG9uZSI6IiIsImFwcF9tZXRhZGF0YSI6eyJwcm92aWRlciI6ImVtYWlsIiwicHJvdmlkZXJzIjpbImVtYWlsIl19LCJ1c2VyX21ldGFkYXRhIjp7ImVtYWlsIjoibG9hZHRlc3RAZXhhbXBsZS5jb20iLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwicGhvbmVfdmVyaWZpZWQiOmZhbHNlLCJzdWIiOiJjZDY4ZmU5My05ODFlLTQ1MzQtODhkMS02YmQ2ODZiNWI1YTEifSwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJhYWwiOiJhYWwxIiwiYW1yIjpbeyJtZXRob2QiOiJwYXNzd29yZCIsInRpbWVzdGFtcCI6MTc3NjY5ODYzMH1dLCJzZXNzaW9uX2lkIjoiZWZjZjI3YmUtOTAzMS00NTczLTkzMTctMTkyNWVmYzEyMjNmIiwiaXNfYW5vbnltb3VzIjpmYWxzZX0.s2_83amVCw-eAuO6FOTwTEFOkKBUVfFzMZKiMVjnxBwYD5pxu83w-NNk_hh5l_cnW-SYlZhp6NLgiWZvOXtY_w'
-headers = { 'Authorization': f'Bearer {token}' }
 
-try:
-    # 1. Verify User Subscription
-    res = httpx.get('http://localhost:8000/user/subscription', headers=headers)
-    print('--- User Subscription ---')
-    print('Status:', res.status_code)
-    print(res.text)
-    
-    # 2. Test Deep Reasoning Mode Analysis
-    res2 = httpx.post(
-        'http://localhost:8000/analyze-prompt',
-        headers=headers,
-        json={
-            'raw_prompt': 'Explain quantum computing',
-            'target_mode': 'pro', # Deep Reasoning
-            'enable_optimization': True
-        },
-        timeout=30.0
-    )
-    print('\n--- Analysis (Deep Reasoning Mode) ---')
-    print('Status:', res2.status_code)
+def main() -> int:
+    token = os.getenv("PROMPTPILOT_TEST_TOKEN", "").strip()
+    if not token:
+        print("Set PROMPTPILOT_TEST_TOKEN to a disposable local account's access token.")
+        return 2
+
+    headers = {"Authorization": f"Bearer {token}"}
     try:
-        data = res2.json()
-        print('Task Type:', data.get('analysis', {}).get('task_type'))
-        print('Optimized Prompt Length:', len(data.get('best_prompt', '')))
-    except:
-        print(res2.text)
-except Exception as e:
-    print('Error:', e)
+        with httpx.Client(base_url="http://127.0.0.1:8000", headers=headers,
+                          trust_env=False, timeout=30) as client:
+            subscription = client.get("/user/subscription")
+            print("Subscription status", subscription.status_code)
+            subscription.raise_for_status()
+            response = client.post(
+                "/analyze-prompt",
+                json={
+                    "raw_prompt": "Explain quantum computing",
+                    "target_mode": "pro",
+                    "enable_optimization": True,
+                },
+                headers={"Idempotency-Key": os.urandom(16).hex()},
+            )
+            print("Analysis status", response.status_code)
+            response.raise_for_status()
+            data = response.json()
+            print("Task type", data.get("analysis", {}).get("task_type"))
+            print("Optimized prompt length", len(data.get("best_prompt", "")))
+    except (httpx.HTTPError, ValueError, AttributeError) as exc:
+        print("Local smoke test failed", type(exc).__name__)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -259,7 +259,7 @@ keys/private_key.pem
 The following secrets were found in committed files and **MUST** be rotated immediately:
 
 ```plaintext
-❌ Groq API Key:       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
+❌ Groq API Key:       <REDACTED_GROQ_API_KEY>aB3A1mN8m
 ❌ OpenAI API Key:     sk-proj-bA17UVKzdX... (truncated)
 ❌ Anthropic API Key:  sk-ant-api03-jvXhf5H... (truncated)
 ❌ Gemini API Key:     AQ.Ab8RN6Iv57mQ... (truncated)

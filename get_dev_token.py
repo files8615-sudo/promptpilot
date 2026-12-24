@@ -1,25 +1,34 @@
 """
 Get a Supabase access token for local dev/testing.
-Usage: python get_dev_token.py <email> <password>
+Usage: python get_dev_token.py <email>
 
-If you don't have a user yet, create one at:
-https://supabase.com/dashboard/project/tacxcngpqwlwncqwyjhh/auth/users
+Set SUPABASE_URL and SUPABASE_ANON_KEY for a disposable development project.
+This interactive command prints a bearer token. Do not capture its output in logs.
 """
+import getpass
+import os
 import sys
 import httpx
+from urllib.parse import urlsplit
 
-SUPABASE_URL = "https://tacxcngpqwlwncqwyjhh.supabase.co"
-SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRhY3hjbmdwcXdsd25jcXd5amhoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU3Mzg1ODYsImV4cCI6MjA5MTMxNDU4Nn0.GDgjzyzE4T7iNJ6J1AiGFkBtnoN9scjhP4_35QTY8YI"
 
 def main():
-    if len(sys.argv) < 3:
-        print("Usage: python get_dev_token.py <email> <password>")
+    SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "").strip()
+    origin = urlsplit(SUPABASE_URL)
+    if not SUPABASE_ANON_KEY or not origin.hostname or not (
+        origin.scheme == "https"
+        or (origin.scheme == "http" and origin.hostname in {"localhost", "127.0.0.1", "::1"})
+    ):
+        sys.exit("Configure SUPABASE_URL and SUPABASE_ANON_KEY for local development.")
+    if len(sys.argv) != 2:
+        print("Usage: python get_dev_token.py <email>")
         print()
-        print("Example: python get_dev_token.py test@example.com mypassword123")
+        print("Example: python get_dev_token.py test@example.com")
         sys.exit(1)
 
     email = sys.argv[1]
-    password = sys.argv[2]
+    password = getpass.getpass("Password: ")
 
     print(f"Signing in as {email}...")
     resp = httpx.post(
@@ -33,7 +42,7 @@ def main():
     )
 
     if resp.status_code != 200:
-        print(f"❌ Failed ({resp.status_code}): {resp.text}")
+        print(f"❌ Failed ({resp.status_code})")
         sys.exit(1)
 
     data = resp.json()

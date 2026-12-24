@@ -65,7 +65,7 @@ echo -e "${YELLOW}════════════════════�
 
 echo -e "${RED}1. GROQ API KEY${NC}"
 echo "   - Go to: https://console.groq.com/keys"
-echo "   - Delete exposed key: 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"
+echo "   - Delete exposed key: <REDACTED_GROQ_API_KEY>aB3A1mN8m"
 echo "   - Create new key and store in Vault"
 echo ""
 
